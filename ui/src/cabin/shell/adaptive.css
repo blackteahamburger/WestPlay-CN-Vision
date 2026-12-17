@@ -138,7 +138,7 @@
 .shell[data-receiver="portrait"] .ne-tabs { width: 100%; justify-content: space-evenly; }
 .shell[data-receiver="portrait"] .ne-tab { min-width: 0; flex: 1; padding-inline: 3px; }
 .shell[data-receiver="portrait"] .ne-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.shell[data-receiver="portrait"] .kg-app { flex-direction: column; --kg-type-title: 28px; }
+.shell[data-receiver="portrait"] .kg-app { flex-direction: column; --kg-type-title: calc(28px * var(--text-scale, 1)); }
 .shell[data-receiver="portrait"] .kg-rail {
   width: 100%;
   padding: 14px 10px 6px;
@@ -190,7 +190,6 @@
   --text-dim: var(--kw-dim);
   font-size: var(--kw-type-body);
 }
-.shell[data-receiver="landscape"] .kg-search { flex-shrink: 1; min-width: 0; }
 
 /* Keep the shell's short-screen keyboard rules. Between the short and full
    sizes reserve the upper half for the address, suggestions and input method. */

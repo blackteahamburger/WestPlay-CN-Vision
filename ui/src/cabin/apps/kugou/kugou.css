@@ -75,6 +75,12 @@
 
 /* --- the rail ---------------------------------------------------------------------------------------------- */
 
+/* The rail and search bar have fixed-height controls. Fit the four-character sign-in label. */
+.kg-rail,
+.kg-top {
+  --kg-type-label: min(28px, calc(23px * var(--text-scale, 1)));
+}
+
 .kg-rail {
   width: var(--kg-rail-width);
   flex: none;
@@ -151,14 +157,14 @@
   gap: 2px;
 }
 
-.kg-rail-item {
+.kg-rail .kg-rail-item {
   display: flex;
   align-items: center;
   gap: 10px;
   height: 56px;
   padding: 0 14px;
   border-radius: 8px;
-  font-size: var(--kg-type-body);
+  font-size: var(--kg-type-label);
   font-weight: 550;
   color: var(--kg-dim);
   transition: background var(--kg-quick) var(--kg-ease), color var(--kg-quick) var(--kg-ease);
@@ -253,9 +259,9 @@
   transition: opacity var(--kg-quick) var(--kg-ease);
 }
 
-.kg-tab {
+.kg-tabs .kg-tab {
   position: relative;
-  font-size: var(--kg-type-body);
+  font-size: min(var(--kg-type-caption), 20px);
   font-weight: 550;
   color: var(--kg-dim);
   padding: 8px 2px;
@@ -287,7 +293,7 @@
 .kg-search {
   margin-left: auto;
   width: min(300px, 36%);
-  flex: none;
+  min-width: 0;
 }
 
 /* The cab's own field, sized for this bar (keyboard.css draws it). */
