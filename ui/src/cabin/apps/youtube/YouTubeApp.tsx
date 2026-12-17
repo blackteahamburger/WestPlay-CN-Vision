@@ -1466,16 +1466,19 @@ function VideoList({
   // then, a first one a moment after opening the page failing): the player then sees it come up, not a retry
   // button. YouTube's own asks stay as they are (its failure is YouTube's to report).
   const tries = useRef(0)
-  const load = useCallback((next: string | null) => {
-    if (asking.current) return
+  const active = useRef(false)
+  const retry = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const load = useCallback(function load(next: string | null) {
+    if (!active.current || asking.current) return
     asking.current = true
     setStatus('loading')
     ask(asked.current.question(next)).then((answer: YouTubeAnswer) => {
       asking.current = false
+      if (!active.current) return
       if (answer.failed) {
         if (currentSite() === 'bilibili' && tries.current < 2) {
           tries.current++
-          setTimeout(() => load(next), 700)
+          retry.current = setTimeout(() => load(next), 700)
           return
         }
         setStatus('failed')
@@ -1498,7 +1501,14 @@ function VideoList({
       setStatus('done')
     })
   }, [])
-  useEffect(() => load(null), [load])
+  useEffect(() => {
+    active.current = true
+    load(null)
+    return () => {
+      active.current = false
+      clearTimeout(retry.current)
+    }
+  }, [load])
 
   const nearEnd = (element: HTMLDivElement) =>
     element.scrollTop + element.clientHeight > element.scrollHeight - element.clientHeight * 0.8

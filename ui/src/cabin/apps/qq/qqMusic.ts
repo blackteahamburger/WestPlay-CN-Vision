@@ -440,8 +440,13 @@ export function cycleRepeat(): void {
  * of `null` is "not known yet": the store keeps `null` (the bar then shows neither Sign In nor the account),
  * while a page that had already said keeps what it said. */
 export function receiveState(signedIn: boolean | null, avatar: string | null): void {
-  if (signedIn == null) return
   const before = useQqMusic.getState().signedIn
+  // A closed player or a signed-out account owns no queue. A track still loading reports through receivePlayback.
+  if (signedIn === null || (before === true && !signedIn)) {
+    asking.clear()
+    useQqMusic.setState({ ...useQqMusic.getInitialState(), signedIn })
+    return
+  }
   useQqMusic.setState({ signedIn, avatar: signedIn ? avatar : null })
   // The account changed: every answer kept for the old one is another's — its home feed's picks above
   // all, which was what the app went on showing after a sign-in (owner 2026-11-19). The page drops its

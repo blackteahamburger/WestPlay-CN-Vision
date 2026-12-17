@@ -150,6 +150,10 @@ function OpenPlayer() {
   // The volume, shown on the picture while it's changed by the wheel or the arrow keys (as its player shows it).
   const [volumeHint, setVolumeHint] = useState<number | null>(null)
   const hintTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const touch = () => {
+    touched.current = performance.now()
+    setControls(true)
+  }
   const nudgeVolume = (delta: number) => {
     const now = useYouTube.getState()
     const level = Math.round(Math.min(100, Math.max(0, (now.muted ? 0 : now.volume) + delta)))
@@ -228,10 +232,6 @@ function OpenPlayer() {
   const buffering = mine && started === current?.video && state.state === 3
 
   // The controls go after a while, unless paused, ended, or showing Up next or a menu.
-  const touch = () => {
-    touched.current = performance.now()
-    setControls(true)
-  }
   useEffect(() => {
     if (!controls || !playing || queue || menu) return
     const timer = setTimeout(() => setControls(false), CONTROLS_MS)

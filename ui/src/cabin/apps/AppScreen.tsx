@@ -112,7 +112,7 @@ function AppContent({ app }: { app: AppId }) {
       // words page. It stood as the site in the host's WebView before.
       return <KugouApp />
     case 'kuwo':
-      // Kuwo Music, drawn by the page itself (pps/kuwo): the same pattern as KuGou's — the local layer's
+      // Kuwo Music, drawn by the page itself (apps/kuwo): the same pattern as KuGou's — the local layer's
       // kuwo routes, this page's own Audio, NetEase's words page.
       return <KuwoApp />
     // The truck's own condition, from the game's telemetry.

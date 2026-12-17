@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::speakers::{self, Equalizer, Head, Speaker};
+use crate::speakers::{Equalizer, Head, Speaker};
 use crate::webview::{self, OffscreenWebView, Stage};
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
 
@@ -959,7 +959,7 @@ fn read_message(message: &str) -> Option<Message> {
     serde_json::from_value::<State>(value).ok().map(Message::State)
 }
 
-    pub fn state_message(state: Option<&State>) -> String {
+pub fn state_message(state: Option<&State>) -> String {
     serde_json::json!({
         "type": "qqMusic",
         "signedIn": state.map(|s| s.signed_in),

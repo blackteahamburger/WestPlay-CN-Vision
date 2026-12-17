@@ -19,7 +19,7 @@
      「跳过」（signedIn 时仍用词条里的「继续」）。
   3. 账号页第一行 `Bilibili` → `哔哩哔哩`，引导步里 row 名硬编码的 `YouTube` → `哔哩哔哩`。
   4. 账号页的「酷狗音乐」一行：词条是占位的空串（`finishInWindow:``,signingIn:{title:``…}`），
-     行里只有个名字；补上中文词条，登录态取 `webLogins.kugou`。
+     行里只有个名字。登录状态和桌面扫码窗口状态分别取 `kugouSignedIn` 和 `kugouSigningIn`。
 
   这两件事（1 与 4）在 3.0.6/3.0.7 的流水线里丢过：`patch-companion.mjs` 只按
   `panel-patches.json` 打账号页/爱发电那批，引导步与酷狗词条不在表里。所以构建脚本
@@ -68,10 +68,9 @@ $wordNameBefore = 'bilibili:{title:`Bilibili`,sub:`登录后'
 $wordNameAfter = 'bilibili:{title:`哔哩哔哩`,sub:`登录后'
 
 # 5. 账号页「酷狗音乐」一行的词条：现在是占位空串，补中文。
-#    酷狗没有网页登录页（层的 `/kugou/qr` 只答 JSON），所以它的「登录」是让车机屏幕把酷狗 App
-#    开起来、用它自己的二维码；登录态取 `webLogins.kugou`。
+#    主程序通过 /kugou/login 打开桌面扫码窗口，和酷我一样向面板报告窗口状态。
 $kugouStepBefore = 'kugou:{name:`酷狗音乐`,app:`kugou`,glow:W.youtube,signIn:()=>k(`kugou_sign_in`),signOut:()=>k(`kugou_sign_out`),signingIn:()=>!1,words:()=>({finishInWindow:``,signingIn:{title:``,text:``}})}'
-$kugouStepAfter = 'kugou:{name:`酷狗音乐`,app:`kugou`,glow:W.youtube,signIn:()=>k(`kugou_sign_in`),signOut:()=>k(`kugou_sign_out`),signingIn:e=>e?.webLogins?.kugou?.signingIn??!1,words:()=>({title:`酷狗音乐`,sub:`登录后在卡车屏幕上播放自己的歌单和收藏。`,signIn:`登录`,signOut:`退出登录`,signedIn:`已登录`,notSignedIn:`未登录`,finishInWindow:`请在车机屏幕上用酷狗音乐 App 扫码登录`,signingIn:{title:`登录`,text:`请在车机屏幕上的酷狗音乐里扫码`}})}'
+$kugouStepAfter = 'kugou:{name:`酷狗音乐`,app:`kugou`,glow:W.youtube,signIn:()=>k(`kugou_sign_in`),signOut:()=>k(`kugou_sign_out`),signingIn:e=>e?.kugouSigningIn??!1,words:()=>({title:`酷狗音乐`,sub:`登录后在卡车屏幕上播放自己的歌单和收藏。`,signIn:`登录`,signOut:`退出登录`,signedIn:`已登录`,notSignedIn:`未登录`,finishInWindow:`请在酷狗音乐窗口中完成登录`,signingIn:{title:`登录`,text:`请扫描酷狗音乐窗口中的二维码`}})}'
 
 # 5b. 账号页「酷我音乐」一行（3.0.10 起）：宿主的 `kuwo_sign_in` / `kuwo_sign_out`（`app/src/main.rs`），
 #     登录态与「正在登录」都由宿主的 status 答（`kuwoSignedIn` / `kuwoSigningIn`：数据层的 `/kuwo/health`
@@ -100,7 +99,23 @@ $versionAfter = 'function re(){return k(`app_version`).catch(()=>``)}'
 $summaryBefore = 'a.bilibili&&`Bilibili`'
 $summaryAfter = 'a.bilibili&&`哔哩哔哩`'
 
+# 部分语言沿用旧版的 YouTube 词条。保留本地翻译，仅在缺少新站点提示时回退到英语。
+$accountsBefore = 'function Dn(e){return Cn[e]??Cn.en_us}'
+$accountsAfter = @'
+for (const [code, {accounts: a}] of Object.entries(Cn)) {
+  a.notNow ??= ({zh_cn: '跳过', zh_tw: '略過'})[code] ?? 'Skip'
+  for (const site of ['bilibili', 'netease', 'qqMusic']) {
+    const fallback = Cn.en_us.accounts[site]
+    a[site] ??= {...fallback, notNow: a.notNow, signIn: a.signIn, signOut: a.signOut, signedIn: a.signedIn,
+      notSignedIn: a.notSignedIn, signingIn: {...fallback.signingIn, title: a.signIn}}
+  }
+  a.bilibili.notNow ??= a.notNow
+}
+'@
+$accountsAfter = $accountsAfter.Replace("`r`n", "`n") + $accountsBefore
+
 $edits = @(
+  @{ what = '补全账号引导和登录提示的缺失词条'; before = $accountsBefore; after = $accountsAfter },
   @{ what = '引导步 YouTube → 哔哩哔哩'; before = $krBefore; after = $krAfter },
   @{ what = '引导步的 row 名 YouTube → 哔哩哔哩'; before = $rowBefore; after = $rowAfter },
   @{ what = '引导步的登录动作 → bilibili_sign_in'; before = $krSignInBefore; after = $krSignInAfter },

@@ -40,6 +40,39 @@ describe('connectHost', () => {
     disconnect()
   })
 
+  it.each([false, null])('clears QQ Music on logout or player close (%s), but keeps a loading queue', async (end) => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost } = await import('./store')
+    const { useQqMusic, playFrom } = await import('../apps/qq/qqMusic')
+    const disconnect = connectHost()
+    webview.send({ type: 'qqMusic', signedIn: true, avatar: 'avatar', playing: false })
+    playFrom(
+      null,
+      [
+        {
+          id: '1',
+          name: 'Track',
+          artist: '',
+          album: '',
+          albumId: null,
+          artistId: null,
+          image: null,
+          color: '#000',
+          duration: 60,
+          explicit: false,
+          number: null,
+        },
+      ],
+      0,
+    )
+    webview.send({ type: 'qqMusicPlayback', playback: null })
+    expect(useQqMusic.getState().playback?.tracks[0].id).toBe('1')
+    webview.send({ type: 'qqMusic', signedIn: end, avatar: null, playing: end })
+    expect(useQqMusic.getState()).toMatchObject({ signedIn: end, avatar: null, playback: null, nowPlaying: false })
+    disconnect()
+  })
+
   it('switches the active keyboard immediately when the selected or automatic locale changes', async () => {
     const webview = fakeWebView()
     vi.stubGlobal('window', { chrome: { webview: webview.bridge } })

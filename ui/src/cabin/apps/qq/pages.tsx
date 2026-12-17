@@ -137,7 +137,7 @@ function CollectionPage({ item }: { item: AppleMusicItem }) {
       image: item.image,
     },
     // The account's own 我喜欢 opened as a list (its page is the same the 我的 tab asks).
-    item.id === 'qqmine' ? useQqMusic((state) => state.favouritesChanged) : undefined,
+    useQqMusic((state) => (item.id === 'qqmine' ? state.favouritesChanged : undefined)),
   )
   const page = asked.answer
   const shown = page?.item ?? item
