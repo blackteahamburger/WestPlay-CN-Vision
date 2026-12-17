@@ -177,7 +177,8 @@
 
 .map-compass text {
   fill: currentColor;
-  font-size: calc(17px * var(--text-scale, 1));
+  /* The dial already scales with the icon slider. Leave the north arrow clear. */
+  font-size: min(20px, calc(17px * var(--text-scale, 1)));
   font-weight: 600;
 }
 

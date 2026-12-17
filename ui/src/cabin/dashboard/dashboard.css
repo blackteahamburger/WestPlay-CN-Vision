@@ -207,7 +207,7 @@
   overflow: hidden;
   font-size: calc(20px * var(--text-scale, 1));
   font-weight: 500;
-  opacity: 0.78;
+  opacity: 0.92;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -315,11 +315,11 @@
 }
 
 .shell .dashboard .widgets .now-playing .title {
-  font-size: min(calc(27px * var(--text-scale, 1)), 17cqh, 11cqw);
+  font-size: min(calc(29px * var(--text-scale, 1)), 17cqh, 11cqw);
 }
 
 .shell .dashboard .widgets .now-playing .artist {
-  font-size: min(calc(23px * var(--text-scale, 1)), 14cqh, 9cqw);
+  font-size: min(calc(24px * var(--text-scale, 1)), 14cqh, 9cqw);
 }
 
 .widgets .job .kicker {

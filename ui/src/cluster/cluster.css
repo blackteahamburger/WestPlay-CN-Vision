@@ -27,18 +27,20 @@ body,
   position: relative;
   width: 1280px;
   height: 480px;
-  padding: 4px 22px 2px;
+  padding: 2px 14px 4px;
   display: grid;
   grid-template-columns: 372px 1fr 372px;
-  grid-template-rows: 1fr auto;
+  grid-template-rows: 386px 86px;
   grid-template-areas:
     'speed centre rpm'
     'trip trip trip';
-  gap: 2px 16px;
+  gap: 2px 10px;
   background:
     radial-gradient(120% 90% at 50% 0%, rgba(28, 54, 86, 0.55), rgba(6, 12, 20, 0.92) 62%),
     #050a12;
   border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+  text-rendering: geometricPrecision;
 }
 
 /* The speed and the engine's rings, the gear under the speed's. Above the page's map (owner 2026-11-28: the
@@ -65,8 +67,9 @@ body,
 /* The speed and the engine's rings. */
 .dial {
   position: relative;
-  width: 348px;
-  height: 348px;
+  width: 340px;
+  height: 340px;
+  flex-shrink: 0;
 }
 
 .dial svg {
@@ -86,7 +89,7 @@ body,
   fill: none;
   stroke-width: 11;
   stroke-linecap: round;
-  filter: drop-shadow(0 0 10px rgba(84, 199, 255, 0.55));
+  filter: drop-shadow(0 0 4px rgba(84, 199, 255, 0.44));
 }
 
 .dial svg line.tick {
@@ -100,47 +103,56 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 2px;
+  justify-content: flex-start;
+  padding-top: 76px;
 }
 
 .dial .value strong {
-  font-size: 100px;
-  font-weight: 600;
+  font-size: 126px;
+  font-weight: 700;
   line-height: 1;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums;
 }
 
 /* Past the limit: the speed itself in the dashboards' red, a lamp's own glow about it (owner 2026-12-11). */
 .dial .value strong.over {
   color: #ff4646;
-  text-shadow: 0 0 22px rgba(255, 70, 70, 0.45);
+  text-shadow: 0 0 5px rgba(255, 70, 70, 0.25);
+}
+
+/* High-rev vehicles can display 10.0 or more. Keep the outer digits clear of the scale. */
+.dial .value strong.long {
+  font-size: 102px;
 }
 
 .dial .value span {
-  font-size: 17px;
-  color: rgba(214, 231, 255, 0.62);
+  font-size: 26px;
+  color: #edf6ff;
+  font-weight: 600;
+  line-height: 1.08;
 }
 
 .dial .value em {
-  margin-top: 4px;
+  margin-top: 3px;
   font-style: normal;
-  font-size: 13px;
-  letter-spacing: 0.22em;
-  color: rgba(150, 180, 220, 0.55);
+  font-size: 18px;
+  letter-spacing: 0.14em;
+  color: #bad5f2;
+  font-weight: 600;
+  line-height: 1.1;
 }
 
 /* The cruise control's speed, under the number, its unit and SPEED, inside the ring (owner 2026-12-01: 「ACC 速度
    显示改到速度数字下面 / 放大点放到 SPEED 字样下面」; it used to sit in the lamps' row, at the right). */
 .dial .value .course {
   margin-top: 9px;
-  padding: 6px 18px;
-  font-size: 21px;
+  padding: 4px 14px;
+  font-size: 28px;
   line-height: 1;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.025em;
   border-radius: 999px;
-  color: #cfe9ff;
+  color: #f3faff;
   background: rgba(84, 199, 255, 0.16);
   border: 1px solid rgba(84, 199, 255, 0.4);
   font-variant-numeric: tabular-nums;
@@ -149,27 +161,28 @@ body,
 /* What gear it's in: small, under the speed's ring. */
 .gear {
   box-sizing: border-box;
-  min-width: 56px;
-  height: 40px;
+  min-width: 82px;
+  height: 44px;
   padding: 0 11px;
   margin-top: 2px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 30px;
+  font-size: 38px;
   font-weight: 600;
   line-height: 1;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 /* The engine's ring's room under it, level with the gear's box: the hundred kilometres' litres (owner
    2026-12-04: 「在转速表下面加一个百公里油耗显示」). Same box as the gear's, so both rings stay level. */
 .consumption {
   box-sizing: border-box;
-  height: 40px;
+  height: 44px;
   margin-top: 2px;
   padding: 0 14px;
   display: flex;
@@ -177,20 +190,22 @@ body,
   gap: 6px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .consumption strong {
-  font-size: 22px;
+  font-size: 33px;
   font-weight: 600;
   line-height: 1;
 }
 
 .consumption span {
-  font-size: 13px;
+  font-size: 20px;
   letter-spacing: 0.04em;
-  color: rgba(206, 225, 250, 0.62);
+  color: #e3eeff;
+  font-weight: 600;
 }
 
 /* Between the rings: the limit at the top, the song low down — never over the rings. */
@@ -202,7 +217,7 @@ body,
   justify-content: flex-start;
   gap: 8px;
   min-width: 0;
-  padding: 4px 0 6px;
+  padding: 1px 0 6px;
 }
 
 /* The status row: the limit the route knows and the lamps, centred as one in the middle's width (owner
@@ -212,22 +227,22 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  min-height: 58px;
+  gap: 10px;
+  min-height: 72px;
 }
 
 /* The lamps, top middle: lit ones in their colour, the rest left faint (they're there, just off). */
 .lamps {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 2px 10px;
+  gap: 7px;
+  padding: 2px;
   border-radius: 999px;
 }
 
 .lamp {
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  height: 46px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -268,16 +283,19 @@ body,
 /* What the gear's box was, a size up: the limit the route knows, as the road's own sign — white behind, black on
    it, the red ring round (owner 2026-12-04: 「改成红色描边加白色背景黑色字体」). */
 .limit {
-  padding: 9px 28px;
-  font-size: 33px;
+  padding: 4px 15px;
+  font-size: 54px;
   font-weight: 700;
   line-height: 1;
   border-radius: 999px;
-  color: #10151c;
-  background: #f7f7f7;
-  border: 4px solid #e02424;
+  color: #070a10;
+  background: #fff;
+  border: 5px solid #e02424;
   box-shadow: 0 2px 10px rgba(224, 36, 36, 0.22);
   font-variant-numeric: tabular-nums;
+  min-width: 70px;
+  text-align: center;
+  letter-spacing: -0.035em;
 }
 
 /* The song, in the trip's own row at its right (same height as the truck's numbers), its words giving way
@@ -286,16 +304,17 @@ body,
   box-sizing: border-box;
   margin-left: auto;
   align-self: stretch;
-  width: 396px;
+  width: 320px;
   min-width: 0;
   overflow: hidden;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 12px;
+  gap: 9px;
+  padding: 0 10px;
   border-radius: 10px;
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.035));
   border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
 }
 
 .card.playing {
@@ -305,8 +324,8 @@ body,
 /* While the middle shows the song, the card holds the turn ahead instead (owner 2026-11-29): an arrow, how far,
    and what to do, in the same row the song's card took. */
 .card.guide {
-  gap: 14px;
-  padding: 0 16px;
+  gap: 12px;
+  padding: 0 13px;
   border-color: rgba(84, 199, 255, 0.32);
   background: linear-gradient(160deg, rgba(84, 199, 255, 0.11), rgba(255, 255, 255, 0.04));
 }
@@ -327,7 +346,7 @@ body,
   display: flex;
   align-items: baseline;
   gap: 5px;
-  font-size: 29px;
+  font-size: 37px;
   font-weight: 700;
   line-height: 1.04;
   letter-spacing: -0.01em;
@@ -335,15 +354,17 @@ body,
 }
 
 .card .turn small {
-  font-size: 14px;
+  font-size: 21px;
   font-weight: 600;
-  color: rgba(206, 225, 250, 0.7);
+  color: #ddefff;
 }
 
 .card .turn span {
-  font-size: 15px;
-  color: rgba(233, 242, 255, 0.82);
+  font-size: 21px;
+  color: #ddefff;
   white-space: nowrap;
+  line-height: 1.15;
+  font-weight: 600;
 }
 
 .cover {
@@ -372,25 +393,26 @@ body,
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
 }
 
 .song strong {
   display: block;
   max-width: 100%;
-  font-size: 19px;
+  font-size: 25px;
   font-weight: 600;
   line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: #fff;
 }
 
 .song span {
   display: block;
   max-width: 100%;
-  font-size: 13px;
-  color: rgba(206, 225, 250, 0.62);
+  font-size: 19px;
+  color: #d6e8ff;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -448,9 +470,9 @@ body,
 .now {
   position: absolute;
   left: 50%;
-  top: 66px;
+  top: 76px;
   width: 640px;
-  height: 314px;
+  height: 306px;
   box-sizing: border-box;
   transform: translateX(-50%);
   overflow: hidden;
@@ -458,8 +480,9 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
-  padding: 16px 40px;
+  gap: 10px;
+  padding: 10px 76px;
+  text-rendering: geometricPrecision;
 }
 
 .now-cover {
@@ -486,19 +509,20 @@ body,
 
 .now-title {
   max-width: 100%;
-  font-size: 26px;
+  font-size: 36px;
   font-weight: 600;
   line-height: 1.22;
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: #fff;
 }
 
 .now-by {
   max-width: 100%;
-  font-size: 16px;
-  color: rgba(206, 225, 250, 0.66);
+  font-size: 25px;
+  color: #d6e8ff;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -507,7 +531,7 @@ body,
 /* A song paused: the words stay, faint (the cluster isn't showing a still cover as a live one). */
 .now:not(.playing) .now-title,
 .now:not(.playing) .now-by {
-  opacity: 0.6;
+  opacity: 0.85;
 }
 
 /* The navigation map in the middle: the cabin's map, the route, and the truck where the camera keeps it. Wide
@@ -516,9 +540,9 @@ body,
 .nav {
   position: absolute;
   left: 50%;
-  top: 58px;
+  top: 76px;
   width: 640px;
-  height: 322px;
+  height: 306px;
   transform: translateX(-50%);
   overflow: hidden;
   border-radius: 22px;
@@ -539,18 +563,19 @@ body,
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+  font-size: 23px;
+  text-rendering: geometricPrecision;
+  font-weight: 600;
+  line-height: 1.1;
 }
 
 .nav-label {
   position: absolute;
   left: 0;
   top: 0;
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1;
   white-space: nowrap;
-  color: #eef6ff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.7);
+  color: #fff;
+  text-shadow: 0 1px 2px #000, 0 0 4px #000;
 }
 
 /* MapLibre stamps its own `.maplibregl-map` (position: relative, height: auto) on the container it is given, and its
@@ -582,26 +607,27 @@ body,
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 24px;
-  min-height: 82px;
-  padding: 8px 18px;
+  gap: 14px;
+  min-height: 0;
+  padding: 5px 12px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .fuel {
-  flex: 0 0 264px;
+  flex: 0 0 190px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 16px;
-  color: rgba(206, 225, 250, 0.7);
+  gap: 8px;
+  font-size: 21px;
+  color: #deedff;
+  font-weight: 600;
 }
 
 .gauge {
   flex: 1;
-  height: 12px;
+  height: 14px;
   border-radius: 999px;
   overflow: hidden;
   background: rgba(255, 255, 255, 0.12);
@@ -615,39 +641,45 @@ body,
 }
 
 .fuel small {
-  font-size: 17px;
-  color: rgba(233, 242, 255, 0.9);
+  font-size: 25px;
+  color: #fff;
   font-variant-numeric: tabular-nums;
 }
 
 /* The numbers, larger and centred between the tank and the song's card (owner 2026-12-01: 「字体放大点…在油量和播放
    条之间居中」). */
 .rows {
-  flex: 1 1 auto;
+  flex: 1;
   display: flex;
-  justify-content: center;
-  gap: 28px;
+  justify-content: space-evenly;
+  gap: 12px;
   min-width: 0;
 }
 
 .rows > div {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .rows span {
-  font-size: 15px;
+  font-size: 21px;
   letter-spacing: 0.08em;
-  color: rgba(160, 190, 225, 0.6);
+  color: #c2dbf6;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 .rows strong {
-  font-size: 26px;
+  font-size: 34px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  color: #fff;
+  line-height: 1.15;
+  letter-spacing: -0.018em;
 }
 
 /* A plugin's own card (百步 2026-12-07): its page fills the cluster whole — 1280 x 480, the frame's shape — and the

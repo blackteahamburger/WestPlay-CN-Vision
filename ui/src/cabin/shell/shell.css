@@ -380,10 +380,15 @@ body,
   text-align: center;
 }
 
+.shell :is(.dashboard, .home-pages, .sidebar) {
+  text-rendering: geometricPrecision;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The clock and the signal at the sidebar's own scale (--sidebar-scale), the sidebar as wide as they need. */
 .time {
   font-size: calc(34px * var(--sidebar-scale));
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
 }

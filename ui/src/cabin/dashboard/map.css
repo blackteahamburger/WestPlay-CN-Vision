@@ -257,8 +257,6 @@
 }
 
 .dashboard .map-window .speed-stack .speed-badge {
-  width: var(--speed-size);
-  height: var(--speed-size);
   font-size: min(calc(var(--speed-size) * 0.41 * var(--text-scale, 1)), calc(var(--speed-size) * 0.62));
 }
 
@@ -320,6 +318,24 @@
 
 /* Use the same bottom band on a short screen. The top stays free for fuel or turn guidance. */
 @container carplay (max-height: 520px) {
+  /* On short displays the Maps app's search button and the signs share the left edge. */
+  .maps-app .map-window {
+    --speed-size: 76px;
+  }
+
+  .maps-app .speed-limit {
+    --sign: 70px;
+  }
+
+  .maps-app .speed-badge {
+    font-size: 32px;
+  }
+
+  .maps-app .speed-stack {
+    bottom: 44px;
+    gap: 8px;
+  }
+
   .dashboard .map-window {
     --speed-left: 14px;
     --speed-size: 68px;

@@ -3,8 +3,10 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-csp-worker.js?url'
 import { useEffect, useRef, useState } from 'react'
 import { loadMapAt, type MapData } from '../cabin/maps/mapData'
+import { installSeaProtocol } from '../cabin/maps/seaProtocol'
 import { toLngLat } from '../cabin/maps/projection'
 import { mapStyle } from '../cabin/maps/style'
+import { type LabelBox, placeLabel } from './labels'
 
 /**
  * The navigation map the cluster shows in its middle when the setting's on (`ui/src/cluster/main.tsx`, fed by
@@ -18,6 +20,8 @@ import { mapStyle } from '../cabin/maps/style'
 
 // MapLibre's worker as its own file (inlined, it never starts once Vite has pre-bundled it).
 maplibregl.setWorkerUrl(workerUrl)
+// The cluster runs in a separate WebView. Its MapLibre has its own protocol registry.
+installSeaProtocol()
 
 /** Where the truck's arrow sits on the map (share of its height from the top), leaving the road ahead in view. */
 const PUCK_FROM_TOP = 0.64
@@ -129,7 +133,7 @@ export function NavMap({ base, built, line, pos, heading }: NavMapProps) {
   const box = useRef<HTMLDivElement | null>(null)
   const labels = useRef<HTMLDivElement | null>(null)
   // The places' names (the map's `places` file): the cities, by their own name, once read.
-  const cities = useRef<{ lng: number; lat: number; name: string }[]>([])
+  const cities = useRef<{ lng: number; lat: number; name: string; width: number; height: number }[]>([])
   const drawn = useRef<HTMLSpanElement[]>([])
   const map = useRef<maplibregl.Map | null>(null)
   const [problem, setProblem] = useState('')
@@ -173,10 +177,19 @@ export function NavMap({ base, built, line, pos, heading }: NavMapProps) {
           void fetch(data.places)
             .then((response) => (response.ok ? (response.json() as Promise<PlaceFile[]>) : null))
             .then((file) => {
-              if (disposed || !file) return
+              if (disposed || !file || !labels.current) return
+              // Cache the real advances, including CJK fallback fonts, once per map file.
+              const style = getComputedStyle(labels.current)
+              const context = document.createElement('canvas').getContext('2d')
+              if (context) context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+              const height = Math.ceil(parseFloat(style.lineHeight))
               cities.current = file
                 .filter((place) => place.kind === 'city' && place.at)
-                .map((place) => ({ lng: place.at[0], lat: place.at[1], name: place.localized ?? place.name ?? '' }))
+                .map((place) => {
+                  const name = place.localized ?? place.name ?? ''
+                  const width = Math.ceil(context?.measureText(name).width ?? name.length * height)
+                  return { lng: place.at[0], lat: place.at[1], name, width, height }
+                })
                 .filter((place) => place.name)
               placeNames()
             })
@@ -283,20 +296,19 @@ export function NavMap({ base, built, line, pos, heading }: NavMapProps) {
     }
     const width = holder.clientWidth
     const height = holder.clientHeight
-    const kept: { x: number; y: number; width: number; height: number }[] = []
-    const shown: { name: string; x: number; y: number }[] = []
+    const arrow = { x: width / 2, y: height * PUCK_FROM_TOP, width: 26, height: 26 }
+    const shown: (LabelBox & { name: string })[] = []
     for (const { city } of near) {
       const point = map_.project([city.lng, city.lat])
       if (point.x < 10 || point.y < 10 || point.x > width - 10 || point.y > height - 10) continue
-      const label = { x: point.x, y: point.y, width: city.name.length * 9 + 8, height: 20 }
-      const overlaps = kept.some(
-        (other) =>
-          Math.abs(label.x - other.x) * 2 < label.width + other.width + 10 &&
-          Math.abs(label.y - other.y) * 2 < label.height + other.height + 8,
+      const label = placeLabel(
+        { x: point.x, y: point.y, width: city.width, height: city.height },
+        { width, height },
+        arrow,
+        shown,
       )
-      if (overlaps) continue
-      kept.push(label)
-      shown.push({ name: city.name, x: point.x, y: point.y })
+      if (!label) continue
+      shown.push({ ...label, name: city.name })
       if (shown.length >= LABELS) break
     }
     // Drawn by hand (the page re-renders every frame otherwise): the same spans, moved.
