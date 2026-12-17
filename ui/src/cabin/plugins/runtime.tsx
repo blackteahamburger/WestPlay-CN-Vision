@@ -109,12 +109,12 @@ function cabinData() {
   return cabinSnapshot
 }
 function readonlyStore<T>(get: () => T, subscribe: (callback: () => void) => () => void) {
-  const hook = <R,>(select: (state: T) => R) => {
+  const useSelection = <R,>(select: (state: T) => R) => {
     // Subscribe to the original store, select read-only data; selectors may memoize via useShallow.
     const getSelection = React.useCallback(() => select(get()), [select])
     return React.useSyncExternalStore(subscribe, getSelection, getSelection)
   }
-  return Object.assign(hook, { getState: get, subscribe })
+  return Object.assign(useSelection, { getState: get, subscribe })
 }
 const live = readonlyStore(liveData, callback => useLive.subscribe(() => callback()))
 const cabin = readonlyStore(cabinData, callback => useCabin.subscribe(() => callback()))

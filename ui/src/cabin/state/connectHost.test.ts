@@ -73,6 +73,90 @@ describe('connectHost', () => {
     disconnect()
   })
 
+  it('only reports the new wallpaper when a local choice and rotation are both active on startup', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useCabin } = await import('./store')
+    useCabin.setState({ wallpaperId: 'plain', rotateWallpaper: true })
+    const disconnect = connectHost()
+    webview.send({ type: 'settings', truckStrip: 'auto', wallpaper: null })
+    webview.send({
+      type: 'customize',
+      iconSets: [],
+      wallpapers: [{ id: 'custom:Dusk', name: 'Dusk', dark: 'dusk.jpg', light: null }],
+    })
+    expect(webview.posted.filter((m) => m.type === 'wallpaper')).toEqual([{ type: 'wallpaper', id: 'custom:Dusk' }])
+    disconnect()
+  })
+
+  it('respects a cleared wallpaper without copying the deleted id back to the host', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useCabin } = await import('./store')
+    const disconnect = connectHost()
+    const settings = { type: 'settings', truckStrip: 'auto' } as const
+    webview.send({ ...settings, wallpaper: 'custom:Dusk' })
+    webview.send(settings)
+    expect(useCabin.getState().wallpaperId).toBe('custom:Dusk')
+    webview.send({ ...settings, wallpaper: null })
+    webview.send({ type: 'customize', wallpapers: [], iconSets: [] })
+    expect(useCabin.getState().wallpaperId).toBe('silk')
+    expect(webview.posted.filter((m) => m.type === 'wallpaper')).toEqual([])
+    disconnect()
+  })
+
+  it.each([true, false])('waits for both wallpaper messages before rotating once (looks first %s)', async (first) => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useCabin } = await import('./store')
+    useCabin.setState({ rotateWallpaper: true })
+    const disconnect = connectHost()
+    const settings = { type: 'settings', truckStrip: 'auto', wallpaper: 'plain' } as const
+    const looks: HostMessage = {
+      type: 'customize',
+      iconSets: [],
+      wallpapers: [{ id: 'custom:Dusk', name: 'Dusk', dark: 'dusk.jpg', light: null }],
+    }
+    webview.send(first ? looks : settings)
+    webview.send(first ? settings : looks)
+    webview.send(looks)
+    expect(useCabin.getState().wallpaperId).toBe('custom:Dusk')
+    expect(webview.posted.filter((m) => m.type === 'wallpaper')).toEqual([{ type: 'wallpaper', id: 'custom:Dusk' }])
+    disconnect()
+  })
+
+  it.each([true, false])('migrates a local wallpaper only if still installed (%s)', async (installed) => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useCabin } = await import('./store')
+    useCabin.setState({ wallpaperId: 'custom:Dusk' })
+    const disconnect = connectHost()
+    webview.send({ type: 'settings', truckStrip: 'auto', wallpaper: null })
+    webview.send({
+      type: 'customize',
+      iconSets: [],
+      wallpapers: installed ? [{ id: 'custom:Dusk', name: 'Dusk', dark: 'dusk.jpg', light: null }] : [],
+    })
+    expect(useCabin.getState().wallpaperId).toBe(installed ? 'custom:Dusk' : 'silk')
+    expect(webview.posted.filter((m) => m.type === 'wallpaper')).toEqual(
+      installed ? [{ type: 'wallpaper', id: 'custom:Dusk' }] : [],
+    )
+    disconnect()
+  })
+
+  it('does not start another session for each layout report when the power is already off', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useCabin } = await import('./store')
+    const disconnect = connectHost()
+    webview.send({ type: 'telemetry', data: { electricEnabled: false } as Telemetry })
+    const before = useCabin.getState().screenSession
+    webview.send({ type: 'screen', layout: 'generic' })
+    webview.send({ type: 'gpsReceivers', receivers: {} })
+    expect(useCabin.getState().screenSession).toBe(before)
+    disconnect()
+  })
+
   it('switches the active keyboard immediately when the selected or automatic locale changes', async () => {
     const webview = fakeWebView()
     vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
