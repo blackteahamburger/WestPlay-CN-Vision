@@ -42,6 +42,9 @@ export interface HostStatus {
    * and whether its sign-in page is open in a window on the desktop. */
   kuwoSignedIn: boolean | null
   kuwoSigningIn: boolean
+  kugouSignedIn: boolean | null
+  kugouSigningIn: boolean
+  webLogins: Record<'bilibili' | 'netease' | 'qqMusic', { signedIn: boolean | null; signingIn: boolean }>
   /** The map of the profile played (mirrors `westplay_host::maps::MapStatus`). */
   map: MapStatus
   /** The map the cab shows: its folder in WestPlay's maps, and when it was built (seconds since 1970;

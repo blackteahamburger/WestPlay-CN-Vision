@@ -112,8 +112,13 @@ const accounts = {
   appleMusic: false as boolean | null,
   // `?kuwo=signedIn`: the layer's signed in, as the accounts page shows it.
   kuwo: (query.has('kuwo') ? true : false) as boolean | null,
-  signingIn: '',
+  bilibili: false,
+  netease: false,
+  qqMusic: false,
+  kugou: false,
 }
+type Service = keyof typeof accounts
+const signingIn = new Map<Service, ReturnType<typeof setTimeout>>()
 
 function startingMap(): MapStatus {
   switch (query.get('map')) {
@@ -161,13 +166,20 @@ function status(): HostStatus {
     gameElevated: gameState !== 'off' && query.has('elevated'),
     westplayOpen: live ? westplayOpen : null,
     youtubeSignedIn: accounts.youtube,
-    youtubeSigningIn: accounts.signingIn === 'youtube',
+    youtubeSigningIn: signingIn.has('youtube'),
     spotifySignedIn: accounts.spotify,
-    spotifySigningIn: accounts.signingIn === 'spotify',
+    spotifySigningIn: signingIn.has('spotify'),
     appleMusicSignedIn: accounts.appleMusic,
-    appleMusicSigningIn: accounts.signingIn === 'appleMusic',
+    appleMusicSigningIn: signingIn.has('appleMusic'),
+    webLogins: {
+      bilibili: { signedIn: accounts.bilibili, signingIn: signingIn.has('bilibili') },
+      netease: { signedIn: accounts.netease, signingIn: signingIn.has('netease') },
+      qqMusic: { signedIn: accounts.qqMusic, signingIn: signingIn.has('qqMusic') },
+    },
+    kugouSignedIn: accounts.kugou,
+    kugouSigningIn: signingIn.has('kugou'),
     kuwoSignedIn: accounts.kuwo,
-    kuwoSigningIn: accounts.signingIn === 'kuwo',
+    kuwoSigningIn: signingIn.has('kuwo'),
     map,
     mapFolder: null,
     mapBuilt: map.state === 'ready' ? Math.floor(Date.now() / 1000) - 3 * 86_400 : null,
@@ -227,15 +239,23 @@ function setLook(change: Partial<Settings['look']>) {
 
 const later = <T>(value: T, ms = 300) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms))
 
-/** A sign-in: Google's, Spotify's or Apple's window "open" a moment, then signed in. */
-function signIn(service: 'youtube' | 'spotify' | 'appleMusic') {
-  accounts.signingIn = service
+// The preview never opens a login window. Each service has its own pending sign-in.
+function previewAccount(service: Service, action: string) {
+  if (action === 'check') return later(undefined)
+  clearTimeout(signingIn.get(service))
+  if (action === 'sign_in') {
+    const timer = setTimeout(() => {
+      accounts[service] = true
+      signingIn.delete(service)
+      emit('host-status', status())
+    }, 2500)
+    signingIn.set(service, timer)
+  } else {
+    signingIn.delete(service)
+    accounts[service] = false
+  }
   emit('host-status', status())
-  setTimeout(() => {
-    accounts[service] = true
-    accounts.signingIn = ''
-    emit('host-status', status())
-  }, 2500)
+  return later(undefined)
 }
 
 const CHECK: GameCheck = {
@@ -324,7 +344,14 @@ function previewKeyName(key: number): string | null {
 }
 
 export function answer(command: string, args?: Record<string, unknown>): Promise<unknown> {
+  const account = /^(\w+)_(sign_in|sign_out|check)$/.exec(command)
+  if (account) {
+    const name = account[1] === 'apple_music' ? 'appleMusic' : account[1] === 'qq_music' ? 'qqMusic' : account[1]
+    if (Object.hasOwn(accounts, name)) return previewAccount(name as Service, account[2])
+  }
   switch (command) {
+    case 'app_version':
+      return later(__WESTPLAY_VERSION__)
     case 'setup_state':
       return later(setup, 120)
     case 'game_running':
@@ -359,19 +386,6 @@ export function answer(command: string, args?: Record<string, unknown>): Promise
       // The played profile's map made anew (the status's ticking carries it on).
       map = { state: 'building', done: 0, stage: 'reading' }
       return later(undefined, 300)
-    case 'youtube_check':
-    case 'spotify_check':
-    case 'apple_music_check':
-      return later(undefined)
-    case 'youtube_sign_in':
-      signIn('youtube')
-      return later(undefined)
-    case 'spotify_sign_in':
-      signIn('spotify')
-      return later(undefined)
-    case 'apple_music_sign_in':
-      signIn('appleMusic')
-      return later(undefined)
     case 'open_support_page':
       window.open('https://kreosus.com/enes-less', '_blank', 'noopener')
       return later(undefined)
@@ -388,24 +402,6 @@ export function answer(command: string, args?: Record<string, unknown>): Promise
       return later(undefined)
     case 'app_log_place':
       return later('C:\\Users\\Player\\Documents\\WestPlay\\logs\\app.log')
-    case 'youtube_sign_out':
-      setTimeout(() => {
-        accounts.youtube = false
-        emit('host-status', status())
-      }, 1200)
-      return later(undefined)
-    case 'spotify_sign_out':
-      setTimeout(() => {
-        accounts.spotify = false
-        emit('host-status', status())
-      }, 1200)
-      return later(undefined)
-    case 'apple_music_sign_out':
-      setTimeout(() => {
-        accounts.appleMusic = false
-        emit('host-status', status())
-      }, 1200)
-      return later(undefined)
     case 'uninstall_from_game':
       return later(
         { plugin: { state: 'installed' }, modError: null, profilesChanged: 1, profilesFailed: 0, done: true },
@@ -418,6 +414,11 @@ export function answer(command: string, args?: Record<string, unknown>): Promise
       // The app would quit: the preview starts over, at the onboarding.
       setTimeout(() => location.assign('/?onboarding'), 400)
       return later(undefined)
+    case 'preview_alive':
+    case 'set_tray_words':
+    case 'window_close':
+    case 'window_minimise':
+    case 'window_drag':
     case 'companion_ready':
     case 'room_held':
       return later(undefined, 0)
