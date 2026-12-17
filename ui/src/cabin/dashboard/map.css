@@ -113,22 +113,43 @@
     0 6px 16px rgb(0 0 0 / 0.45);
 }
 
-.eta-pill {
-  position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  padding: 10px 24px;
-  border-radius: 999px;
-  white-space: nowrap;
-  font-size: calc(24px * var(--text-scale, 1));
-  font-weight: 500;
-  /* Liquid Glass over the map (liquidGlass.css), its own tint the look's. */
-  color: #fff;
+/* The map window may extend under the widgets. The readouts live in .map-content,
+   the part the driver actually sees. Keep space for controls even while they fade. */
+.map-window {
+  --speed-left: 22px;
+  --speed-size: 92px;
+  --zoom-space: calc(22px + 64px * max(1, var(--icon-scale, 1)));
+  --trip-size: 24px;
 }
 
-.appearance-light .eta-pill {
-  color: #14161a;
+.dashboard .map-window {
+  --speed-size: 76px;
+  --zoom-space: calc(var(--panel-radius) + 32px);
+  --trip-size: 26px;
+}
+
+.trip-band {
+  position: absolute;
+  inset: 0 calc(var(--zoom-space) + 10px) 24px calc(var(--speed-left) + var(--speed-size) * var(--icon-scale, 1) + 10px);
+  container-type: size;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.shell .trip-band .eta-pill.glass {
+  width: max-content;
+  max-width: 100%;
+  padding: 0.3em 0.6em;
+  border-radius: 1em;
+  text-align: center;
+  text-wrap: balance;
+  /* Allow a full time (including AM/PM) on a line and keep a multi-line trip below the truck. */
+  font-size: min(calc(var(--trip-size) * var(--text-scale, 1)), 9cqw, 5.25cqh);
+  line-height: 1.25;
+  font-weight: 500;
+  color: var(--text);
 }
 
 /* Liquid Glass over the live map again (owner 2026-12-05). It was drawn, not sampled, for a while: the map under
@@ -151,15 +172,30 @@
   font-weight: 700;
 }
 
+/* A stop can add a fourth row. Keep the vehicle marker visible above it. */
+.shell .trip-band .eta-pill.glass:has(.trip-stop) {
+  font-size: min(calc(var(--trip-size) * var(--text-scale, 1)), 9cqw, 4.1cqh);
+}
+
+.eta-pill > span:not(.dot) {
+  white-space: nowrap;
+}
+
+/* A collapsible space drops its separator at a line break. */
 .eta-pill .dot {
-  margin: 0 4px;
+  word-spacing: 0.45em;
+  background: radial-gradient(circle, currentColor 0.06em, transparent 0.075em) center no-repeat;
   opacity: 0.6;
+}
+
+.eta-pill .dot.trip-stop {
+  background: linear-gradient(currentColor, currentColor) center / 0.06em 0.9em no-repeat;
 }
 
 /* The road's speed limit over the live speed, bottom left, as on Apple's map. */
 .speed-stack {
   position: absolute;
-  left: 22px;
+  left: var(--speed-left);
   /* Up off the bottom: the truck's own strip is drawn under the map's lower edge, and the speeds sat
      over it (owner 2026-11-14: lifted again, the strip's own height and then some). */
   bottom: 108px;
@@ -197,8 +233,8 @@
 }
 
 .speed-badge {
-  width: 92px;
-  height: 92px;
+  width: var(--speed-size);
+  height: var(--speed-size);
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -210,6 +246,24 @@
   font-size: 37px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.dashboard .speed-stack {
+  gap: 7px;
+}
+
+.dashboard .map-window .speed-stack .speed-limit {
+  --sign: calc(var(--speed-size) - 2px);
+}
+
+.dashboard .map-window .speed-stack .speed-badge {
+  width: var(--speed-size);
+  height: var(--speed-size);
+  font-size: min(calc(var(--speed-size) * 0.41 * var(--text-scale, 1)), calc(var(--speed-size) * 0.62));
+}
+
+.dashboard .map-window .speed-stack .speed-badge.three-digits {
+  font-size: min(calc(var(--speed-size) * 0.41 * var(--text-scale, 1)), calc(var(--speed-size) * 0.44));
 }
 
 .appearance-light .speed-badge {
@@ -264,35 +318,21 @@
   bottom: calc(var(--panel-radius) - 32px);
 }
 
-/* The Dashboard's map on a short screen (the 7" Scania's, its UI scaled up: about 395 x 400 in its own
-   units): the arrival pill, the speeds and the zoom pair don't fit side by side along its bottom (owner
-   2026-10-21: they overlapped). The pill goes to the top, where nothing else is, and all three are smaller. */
+/* Use the same bottom band on a short screen. The top stays free for fuel or turn guidance. */
 @container carplay (max-height: 520px) {
-  .dashboard .eta-pill {
-    top: 14px;
-    bottom: auto;
-    padding: 6px 14px;
-    font-size: calc(17px * var(--text-scale, 1));
+  .dashboard .map-window {
+    --speed-left: 14px;
+    --speed-size: 68px;
+    --zoom-space: calc(var(--panel-radius) + 23px);
+    --trip-size: 22px;
   }
 
-  .dashboard .eta-pill .dot {
-    margin: 0 2px;
+  .dashboard .trip-band {
+    bottom: 14px;
   }
 
   .dashboard .speed-stack {
-    left: 14px;
     bottom: 78px;
-    gap: 10px;
-  }
-
-  .dashboard .speed-limit {
-    --sign: 58px;
-  }
-
-  .dashboard .speed-badge {
-    width: 65px;
-    height: 65px;
-    font-size: calc(26px * var(--text-scale, 1));
   }
 
   .dashboard .map-controls {
@@ -373,12 +413,13 @@
   display: none;
 }
 
-/* 一行字：不截断。短屏装不下时换到第二行，长串（“687 公里”这种）也能在中间断开。
-   每行从下方 8px 滑入，让“换行”读起来像动作而不是替换。 */
+/* 窄屏优先在词组之间换行，避免把“公里”拆开。 */
 .rest-ticker-line {
   display: block;
   min-width: 0;
   white-space: normal;
+  word-break: keep-all;
+  text-wrap: balance;
   overflow-wrap: anywhere;
   animation: rest-ticker-in 350ms var(--motion-ease);
 }
@@ -400,10 +441,10 @@
   }
 }
 
-/* 短屏（7" 那台）上到达胶囊被挪到地图顶部（上面的 container 查询），信息栏就往下让一格，并缩小。 */
+/* 短屏的油量和休息提示始终靠上。 */
 @container carplay (max-height: 520px) {
   .dashboard .rest-pill {
-    top: 58px;
+    top: 14px;
     padding: 5px 14px;
     font-size: calc(16px * var(--text-scale, 1));
   }

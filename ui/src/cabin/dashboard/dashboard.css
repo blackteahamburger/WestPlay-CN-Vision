@@ -308,6 +308,51 @@
   color: #ff453a;
 }
 
+/* A new turn or destination can shorten both cards. Their slots already have a
+   definite flex size, so the labels can respond to the actual remaining height. */
+.widget-slot:has(> :is(.now-playing, .job)) {
+  container-type: size;
+}
+
+.shell .dashboard .widgets .now-playing .title {
+  font-size: min(calc(27px * var(--text-scale, 1)), 17cqh, 11cqw);
+}
+
+.shell .dashboard .widgets .now-playing .artist {
+  font-size: min(calc(23px * var(--text-scale, 1)), 14cqh, 9cqw);
+}
+
+.widgets .job .kicker {
+  font-size: min(calc(18px * var(--text-scale, 1)), 13cqh, 6cqw);
+}
+
+.widgets .job .destination {
+  font-size: min(calc(28px * var(--text-scale, 1)), 18cqh, 10cqw);
+}
+
+.widgets .job :is(.place, .deadline) {
+  font-size: min(calc(22px * var(--text-scale, 1)), 13cqh, 6cqw);
+  text-wrap: balance;
+  word-break: keep-all;
+}
+
+@container (max-height: 205px) {
+  .widget.now-playing,
+  .widget.job {
+    padding: 6px 14px;
+    gap: 2px;
+  }
+
+  .widget.now-playing .art {
+    width: min(54px, 40cqh);
+    height: min(54px, 40cqh);
+  }
+
+  .widget.now-playing .controls button {
+    height: min(48px, 38cqh);
+  }
+}
+
 /* The weather: where, and the weather, beside its symbol. */
 .weather {
   justify-content: space-between;
@@ -426,12 +471,9 @@
     height: 34px;
   }
 
-  .guidance-widget .guidance-distance {
-    font-size: calc(28px * var(--text-scale, 1));
-  }
-
-  .guidance-widget .guidance-instruction {
-    font-size: calc(16px * var(--text-scale, 1));
+  .guidance-widget {
+    --distance-size: 28px;
+    --instruction-size: 16px;
   }
 
   .guidance-widget .guidance-then {

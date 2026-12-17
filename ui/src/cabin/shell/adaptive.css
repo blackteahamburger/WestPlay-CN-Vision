@@ -179,15 +179,6 @@
   text-align: center;
 }
 
-.shell[data-receiver="portrait"] .eta-pill {
-  max-width: calc(100% - 196px);
-  width: max-content;
-  padding: 8px 12px;
-  font-size: min(26px, calc(18px * var(--text-scale, 1)));
-  white-space: normal;
-  text-align: center;
-}
-
 /* Keep the music search and the account button on screen at the same time. */
 .shell[data-receiver="portrait"] .kw-top { flex-wrap: wrap; }
 .shell[data-receiver="portrait"] .kw-search { order: 1; flex: 1 0 100%; max-width: none; }
