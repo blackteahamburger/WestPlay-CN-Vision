@@ -1,6 +1,8 @@
 /* The passenger timetable (apps/timetable): a board of the coach's next call, its distance and times. */
 
 .tt-app {
+  container-type: size;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -39,6 +41,15 @@
   color: var(--text-dim);
 }
 
+/* Keep every row visible on a short screen, including the arrival status and progress. */
+.tt-head,
+.tt-grid,
+.tt-status,
+.tt-legs {
+  --tt-unit: min(0.34cqh, calc(1px * var(--text-scale, 1)));
+  flex: none;
+}
+
 .tt-head {
   display: flex;
   flex-direction: column;
@@ -47,7 +58,7 @@
 
 .tt-kicker {
   margin: 0;
-  font-size: calc(15px * var(--text-scale, 1));
+  font-size: calc(15 * var(--tt-unit));
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -56,7 +67,7 @@
 
 .tt-title {
   margin: 0;
-  font-size: calc(32px * var(--text-scale, 1));
+  font-size: calc(32 * var(--tt-unit));
   font-weight: 700;
   line-height: 1.15;
   /* A company's long name: two lines at most, the rest cut. */
@@ -72,6 +83,16 @@
   gap: 12px;
 }
 
+@container (max-aspect-ratio: 1/1) {
+  .tt-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tt-card .tt-value {
+    font-size: calc(30 * var(--tt-unit));
+  }
+}
+
 .tt-card {
   display: flex;
   flex-direction: column;
@@ -84,7 +105,7 @@
 
 .tt-route {
   margin: 2px 0 0;
-  font-size: calc(16px * var(--text-scale, 1));
+  font-size: calc(16 * var(--tt-unit));
   font-weight: 500;
   color: var(--text-dim);
   overflow: hidden;
@@ -94,7 +115,7 @@
 
 .tt-label {
   margin: 0;
-  font-size: calc(14px * var(--text-scale, 1));
+  font-size: calc(14 * var(--tt-unit));
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--text-dim);
@@ -102,7 +123,7 @@
 
 .tt-value {
   margin: 0;
-  font-size: calc(30px * var(--text-scale, 1));
+  font-size: min(5.6cqw, calc(30 * var(--tt-unit)));
   font-weight: 700;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
@@ -110,7 +131,7 @@
 
 .tt-sub {
   margin: 0;
-  font-size: calc(15px * var(--text-scale, 1));
+  font-size: calc(15 * var(--tt-unit));
   font-weight: 500;
   color: var(--text-dim);
 }
@@ -121,7 +142,7 @@
   margin: 2px 0 0;
   padding: 7px 16px;
   border-radius: 999px;
-  font-size: calc(20px * var(--text-scale, 1));
+  font-size: calc(20 * var(--tt-unit));
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
@@ -149,18 +170,19 @@
 /* The itinerary's legs, a row of them: behind (done), this one, and the ones to come. */
 .tt-legs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: auto;
 }
 
 .tt-leg {
-  flex: 1;
+  flex: 1 0 2em;
   display: flex;
   align-items: center;
   justify-content: center;
   height: 34px;
   border-radius: 10px;
-  font-size: calc(16px * var(--text-scale, 1));
+  font-size: calc(16 * var(--tt-unit));
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);

@@ -1327,6 +1327,7 @@
 
 /* A section: its head over its list, and its own 刷新 in the corner. */
 .bili-section {
+  container-type: inline-size;
   position: relative;
   height: 100%;
   min-height: 0;
@@ -1374,6 +1375,7 @@
 /* The head over a section's list: its title, the tabs beside it. */
 .bili-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 18px;
   padding: 0 0 22px;
@@ -1404,6 +1406,11 @@
   color: #61666d;
   font-size: calc(21px * var(--text-scale, 1));
   font-weight: 500;
+}
+
+.bili-head .bili-tab {
+  padding-inline: min(2cqw, 20px);
+  font-size: min(4.6cqw, calc(21px * var(--text-scale, 1)));
 }
 
 .bili-tab:hover {

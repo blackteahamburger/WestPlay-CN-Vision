@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useState } from 'react'
 import { formatGameTime, formatTripDistance, formatTripTime } from '../../../shared/format'
 import { formatDeadline } from '../../dashboard/destination'
 import { useLive } from '../../state/store'
@@ -36,9 +36,10 @@ export function TimetableApp() {
   const mph = useLive((state) => state.mph)
   // The leg's start: the navigation distance where the leg began, so the kilometres it has counted down since are
   // the leg's own. A page opened mid-leg starts the count at nothing and the save's driven metres carry it.
-  const segStart = useRef<{ key: number; km: number } | null>(null)
+  const [progress, setProgress] = useState<{ key: number; km: number | null; last: number; ferry: number } | null>(null)
 
   if (!coach || !telemetry) {
+    if (progress) setProgress(null)
     return (
       <section className="app-panel tt-app tt-empty" aria-label={text.apps.timetable}>
         <ClockMark />
@@ -86,23 +87,14 @@ export function TimetableApp() {
   const now = telemetry.gameTime
   // A ferry moves the coach and the clock in one go (Bastia: 06:36 to 20:38, 461 km of sea): the hours it took
   // come out of the leg's planned time, since only the road ahead is left to drive.
-  const segClock = useRef<{ key: number; last: number; ferry: number } | null>(null)
-  if (segClock.current?.key !== legKey) segClock.current = { key: legKey, last: now, ferry: 0 }
-  const clockJump = now - segClock.current.last
-  if (clockJump > 30) segClock.current.ferry += clockJump
-  segClock.current.last = now
-  const ferryJump = segClock.current.ferry
-  if (leg && navKm !== null && segStart.current?.key !== legKey) {
-    segStart.current = { key: legKey, km: navKm + leg.travelled / 1000 }
+  const current = progress?.key === legKey && now >= progress.last ? progress : null
+  const clockJump = now - (current?.last ?? now)
+  const ferryJump = (current?.ferry ?? 0) + (clockJump > 30 ? clockJump : 0)
+  const startKm = current?.km ?? (leg && navKm !== null ? navKm + leg.travelled / 1000 : null)
+  if (!current || current.last !== now || current.km !== startKm) {
+    setProgress({ key: legKey, km: startKm, last: now, ferry: ferryJump })
   }
-  const drivenKm = leg
-    ? Math.max(
-        leg.travelled / 1000,
-        navKm !== null && segStart.current?.key === legKey
-          ? Math.max(0, segStart.current.km - navKm)
-          : 0,
-      )
-    : 0
+  const drivenKm = leg ? Math.max(leg.travelled / 1000, navKm !== null && startKm !== null ? startKm - navKm : 0) : 0
   // The kilometres to the next stop the route's own nodes give, where they're the leg's (past a ferry the navigation
   // distance has counted the sea as driven, which no share of the leg's kilometres can hold); otherwise the leg's
   // own less what the navigation has counted down.

@@ -375,7 +375,8 @@
 
 .kg-entries {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Four title characters plus the fixed icon, gap and padding. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(4 * var(--kg-type-body) + 96px)), 1fr));
   gap: 14px;
 }
 
@@ -425,6 +426,7 @@
 }
 
 .kg-entry-text {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -434,13 +436,11 @@
 .kg-entry-text strong {
   font-size: var(--kg-type-body);
   font-weight: 750;
-  white-space: nowrap;
 }
 
 .kg-entry-text small {
   font-size: var(--kg-type-caption);
   color: rgb(255 255 255 / 0.72);
-  white-space: nowrap;
 }
 
 /* --- a section of covers ------------------------------------------------------------------------------------ */
@@ -453,6 +453,7 @@
 
 .kg-section-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -1358,6 +1359,50 @@
 }
 
 /* A short screen (the panel is as tall as the CarPlay area): the cover steps down so the words keep their room. */
+/* The rail already contains these destinations. Reserve the top bar for search and sign-in. */
+@container (max-width: 1020px) {
+  .kg-tabs,
+  .kg-brand-inline {
+    display: none;
+  }
+
+  .kg-search {
+    flex: 1;
+  }
+
+  .kg-rail {
+    width: min(31%, 212px);
+    --kg-type-label: min(3.6cqw, 26px, calc(23px * var(--text-scale, 1)));
+  }
+
+  .kg-brand,
+  .kg-rail-note {
+    display: none;
+  }
+
+  .kg-rail .kg-rail-item {
+    padding-inline: 4px;
+    gap: 5px;
+  }
+
+  .kg-top {
+    gap: 6px;
+    padding-inline: 12px;
+    --kg-type-label: min(3.6cqw, 28px, calc(23px * var(--text-scale, 1)));
+  }
+
+  .kg-main {
+    --kg-type-section: min(5.4cqw, calc(37px * var(--text-scale, 1)));
+    --kg-type-body: min(4.6cqw, calc(27px * var(--text-scale, 1)));
+  }
+}
+
+@container (max-height: 520px) {
+  .kg-foot.empty {
+    display: none;
+  }
+}
+
 @container (max-height: 420px) {
   .kg-now-left {
     padding: 18px 18px;
