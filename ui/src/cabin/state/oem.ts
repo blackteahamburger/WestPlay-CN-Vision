@@ -1,12 +1,6 @@
-import { pageRows, type ScreenLayoutId } from './screen'
+import { pageRows, type OemStripId, type ScreenLayoutId } from './screen'
 
-/**
- * The truck brands' own screen strips that stay on screen around CarPlay (Glass style).
- *
- * WestPlay never draws them: it leaves the strip's area transparent, and the game's own screen shows
- * through there, so the strip is the truck's real one (Shell.tsx).
- */
-export type OemStripId = 'daf-2021' | 'scania-2025'
+export { OEM_STRIPS, type OemStripId } from './screen'
 
 /** How much of the screen's left and bottom edge a strip takes (on the 1280x720 canvas). */
 export interface OemStripInsets {
@@ -17,15 +11,6 @@ export interface OemStripInsets {
 export interface OemStrip {
   name: string
   insets: OemStripInsets
-}
-
-/** Insets from each layout's stock map area in the game's GPS script; CarPlay takes the map's place. */
-export const OEM_STRIPS: Record<OemStripId, OemStrip> = {
-  // ui/dashboard/daf_2021_gps.sii (1280x720): the map spans 106 to 656 from the bottom. CarPlay also covers
-  // the DAF's status bar above it.
-  'daf-2021': { name: 'DAF 2021', insets: { left: 0, bottom: 106 } },
-  // ui/dashboard/scania_2025_gps.sii (1440x810): the map starts 108 from the left and 90 from the bottom.
-  'scania-2025': { name: 'Scania Smart Dash', insets: { left: 96, bottom: 80 } },
 }
 
 export const NO_INSETS: OemStripInsets = { left: 0, bottom: 0 }

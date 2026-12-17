@@ -97,7 +97,8 @@ export function watchPluginCommands() {
   setInterval(tick, 1200)
 }
 useCabin.subscribe((state, before) => {
-  if (state.navigation !== before.navigation) usePlugins.setState({ active: null, ...(state.navigation.route.kind === 'app' && state.navigation.route.app === 'maps' ? { lastMap: null } : {}) })
+  if (state.screenSession !== before.screenSession) usePlugins.setState({ active: null, lastMap: null })
+  else if (state.navigation !== before.navigation) usePlugins.setState({ active: null, ...(state.navigation.route.kind === 'app' && state.navigation.route.app === 'maps' ? { lastMap: null } : {}) })
 })
 function liveData() { return readOnly(useLive.getState()) }
 let cabinSource: ReturnType<typeof useCabin.getState> | undefined

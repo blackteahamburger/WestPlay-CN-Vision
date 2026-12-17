@@ -1,0 +1,219 @@
+/* The compositor projects all layers together. Lay out the page at its true
+   aspect ratio, including browser surfaces, popovers and input targets. */
+.shell[data-receiver="portrait"] .carplay-content {
+  --edge: 10px;
+  --sidebar-width: max(94px, calc(74px * var(--sidebar-icon-scale, 1)));
+  --sidebar-radius: calc(var(--sidebar-width) * 0.45);
+  --panel-radius: var(--sidebar-radius);
+  --content-left: calc(var(--edge) + var(--sidebar-width) + var(--tile-gap));
+  --sidebar-button-scale: 1.35;
+  --tile-gap: 10px;
+}
+.shell[data-receiver="portrait"] .dashboard { --widget-height: 42%; }
+.shell[data-receiver="portrait"] .dashboard .widgets { width: 100%; top: auto; height: var(--widget-height); }
+.shell[data-receiver="portrait"] .dashboard.has-widgets:not(.map-grown) :is(.map-window, .map-shadow, .map-blocked) {
+  margin-right: 0;
+  height: calc(100% - var(--widget-height) - var(--tile-gap));
+  transform: none;
+}
+.shell[data-receiver="portrait"] .dashboard.has-widgets:not(.map-grown) .map-still { transform: none; }
+.shell[data-receiver="portrait"] .dashboard.has-widgets .map-content { left: 0; width: 100%; transform: none; }
+.shell[data-receiver="portrait"] .sidebar .time { font-size: 23px; }
+.shell[data-receiver="portrait"] .sidebar-button { max-width: 76px; max-height: 76px; }
+.shell[data-receiver="portrait"] .screen { min-width: 0; }
+/* Reserve the page dots (26px buttons, inset 6px) before measuring the grid. */
+.shell[data-receiver] .home-pages { bottom: 36px; }
+
+/* On the vertical receiver keep the refresh label above the switches and the page title clear of Back. */
+.shell[data-receiver="portrait"] .settings-row { gap: 12px; padding-block: 12px; height: auto; }
+.shell[data-receiver="portrait"] .settings-label {
+  white-space: normal;
+  overflow-wrap: break-word;
+  font-size: calc(23px * var(--text-scale, 1));
+  line-height: 1.2;
+}
+.shell[data-receiver="portrait"] .refresh-rate-row {
+  flex-flow: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 18px 20px;
+}
+.shell[data-receiver="portrait"] .refresh-rate-row .settings-label { flex: none; }
+.shell[data-receiver="portrait"] .refresh-rate-choices { align-self: center; max-width: 100%; }
+.shell[data-receiver="portrait"] .settings-bar-title {
+  left: 98px;
+  right: 14px;
+  transform: none;
+  white-space: normal;
+  line-height: 1.1;
+  font-size: calc(23px * var(--text-scale, 1));
+  text-align: center;
+}
+.shell[data-receiver="portrait"] .settings-bar { padding-inline: 16px; }
+.shell[data-receiver="portrait"] .settings-row.with-tile .settings-label { font-size: calc(21px * var(--text-scale, 1)); }
+/* Keep all nine digit choices visible on a portrait phone. The pinyin and
+   paging controls share the first row, leaving the full width for words. */
+.shell[data-receiver="portrait"] .keyboard-ime {
+  height: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.shell[data-receiver="portrait"] .keyboard-ime-pinyin {
+  max-width: none;
+}
+
+.shell[data-receiver="portrait"] .keyboard-ime-pages {
+  grid-area: 1 / 2;
+}
+
+.shell[data-receiver="portrait"] .keyboard-ime-candidates {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 40px;
+}
+
+.shell[data-receiver="portrait"] .keyboard-ime-candidate {
+  max-width: none;
+}
+
+.shell[data-receiver="portrait"] .keyboard {
+  --gap: 4px;
+  --key-radius: 12px;
+  --keyboard-padding: 8px;
+  gap: 7px;
+}
+
+.shell[data-receiver="portrait"] .keyboard .key {
+  font-size: 24px;
+}
+
+.shell[data-receiver="portrait"] .keyboard .key.fn,
+.shell[data-receiver="portrait"] .keyboard .key.space,
+.shell[data-receiver="portrait"] .keyboard .key.return {
+  font-size: 17px;
+}
+
+.shell[data-receiver="portrait"] .keyboard .key-bubble {
+  width: 62px;
+  height: 78px;
+  padding-top: 17px;
+  border-radius: 16px;
+  font-size: 40px;
+}
+
+/* Keep a full-width page address, including the separate tab bar mode. */
+.shell[data-receiver="portrait"] .sf-toolbar:not(.typing) {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+}
+.shell[data-receiver="portrait"] .sf-toolbar:not(.typing) > :is(.sf-address-slot, .sf-compact-tabs) {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  width: 100%;
+}
+.shell[data-receiver="portrait"] .sf-address { flex: 1; }
+.shell[data-receiver] .sf-compact-tabs[data-split] .sf-compact-tab { display: none; }
+.shell[data-receiver] .sf-tabtrack { overflow-x: auto; scrollbar-width: none; }
+.shell[data-receiver] .sf-tab { min-width: calc(2 * var(--sf-control)); }
+.shell[data-receiver="portrait"] .sf-compact-tab { max-width: 48px; padding-inline: 10px; }
+.shell[data-receiver="portrait"] .sf-compact-tab > span:last-child { display: none; }
+.shell[data-receiver="portrait"] .sf-pair { justify-self: start; }
+.shell[data-receiver="portrait"] .sf-group:last-child { justify-self: end; }
+.shell[data-receiver="portrait"] .sf-overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* Telemetry and the vehicle picture stack above the scrollable condition cards. */
+.shell[data-receiver="portrait"] .vehicle-app {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 42%) minmax(0, 1fr);
+}
+.shell[data-receiver="portrait"] .veh-readings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* Keep music search and navigation independently reachable. */
+.shell[data-receiver="portrait"] .ne-top { flex-direction: column; gap: 8px; }
+.shell[data-receiver="portrait"] .ne-top .ne-search { flex: none; width: 100%; }
+.shell[data-receiver="portrait"] .ne-tabs { width: 100%; justify-content: space-evenly; }
+.shell[data-receiver="portrait"] .ne-tab { min-width: 0; flex: 1; padding-inline: 3px; }
+.shell[data-receiver="portrait"] .ne-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.shell[data-receiver="portrait"] .kg-app { flex-direction: column; --kg-type-title: 28px; }
+.shell[data-receiver="portrait"] .kg-rail {
+  width: 100%;
+  padding: 14px 10px 6px;
+  overflow: visible;
+}
+.shell[data-receiver="portrait"] .kg-rail-items { flex-direction: row; justify-content: space-evenly; }
+.shell[data-receiver="portrait"] .kg-rail-item { flex: 1; justify-content: center; padding-inline: 3px; gap: 5px; }
+.shell[data-receiver="portrait"] :is(.kg-brand, .kg-rail-rule, .kg-rail-note, .kg-tabs, .kg-brand-inline) { display: none; }
+.shell[data-receiver="portrait"] .kg-search { flex: 1; min-width: 0; }
+.shell[data-receiver="portrait"] .kg-main { min-height: 0; }
+.shell[data-receiver] .kg-entries {
+  /* Four title characters plus the fixed icon, gap and horizontal padding. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(4 * var(--kg-type-body) + 96px)), 1fr));
+}
+.shell[data-receiver] .kg-entry-text :is(strong, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.shell[data-receiver="portrait"] .kg-entry { min-height: 74px; padding: 8px 16px; }
+.shell[data-receiver="portrait"] .kg-section-head { flex-wrap: wrap; }
+
+/* Video over its details on a phone. Full screen keeps the complete surface. */
+.shell[data-receiver="portrait"] .bilibili-app .yt-top { gap: 8px; padding-inline: 14px; }
+.shell[data-receiver="portrait"] .bilibili-app .yt-top::before { width: 84px; }
+.shell[data-receiver="portrait"] .bilibili-app .yt-grid { grid-template-columns: minmax(0, 1fr); }
+.shell[data-receiver="portrait"] .bilibili-app .yt-row { grid-template-columns: 136px minmax(0, 1fr); }
+.shell[data-receiver="portrait"] .yt-bili-player:not(.full) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 36% minmax(0, 1fr);
+}
+
+/* The viewport is the receiver's actual aspect ratio, before projection. */
+.shell[data-receiver] .boot-brand-logo { max-height: min(82vh, calc(260px * var(--text-scale, 1))); }
+.shell[data-receiver] .boot-brand-wordmark {
+  max-width: 88vw;
+  font-size: min(11vw, 19vh, calc(92px * var(--text-scale, 1)));
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.shell[data-receiver="portrait"] .eta-pill {
+  max-width: calc(100% - 196px);
+  width: max-content;
+  padding: 8px 12px;
+  font-size: min(26px, calc(18px * var(--text-scale, 1)));
+  white-space: normal;
+  text-align: center;
+}
+
+/* Keep the music search and the account button on screen at the same time. */
+.shell[data-receiver="portrait"] .kw-top { flex-wrap: wrap; }
+.shell[data-receiver="portrait"] .kw-search { order: 1; flex: 1 0 100%; max-width: none; }
+.shell[data-receiver="portrait"] .kw-tabs { flex: 1; justify-content: space-evenly; }
+.shell[data-receiver="portrait"] .kw-tab { padding-inline: 6px; }
+.shell[data-receiver="portrait"] .kw-search .text-field {
+  --field: var(--kw-raised);
+  --text: var(--kw-text);
+  --text-dim: var(--kw-dim);
+  font-size: var(--kw-type-body);
+}
+.shell[data-receiver="landscape"] .kg-search { flex-shrink: 1; min-width: 0; }
+
+/* Keep the shell's short-screen keyboard rules. Between the short and full
+   sizes reserve the upper half for the address, suggestions and input method. */
+.shell[data-receiver] { --full-keyboard-height: var(--keyboard-height); }
+.shell[data-receiver] .carplay-content {
+  --keyboard-height: min(var(--full-keyboard-height), 50vh);
+}
+.shell[data-receiver] :is(.keyboard, .keyboard-ime, .screen-slot) {
+  --keyboard-bottom: calc(var(--edge) + var(--keyboard-margin));
+}
+
+/* Four rows of about ten keys. On panoramic screens keep a letter key
+   roughly twice as wide as its row is tall and centre the candidates with it. */
+.shell[data-receiver] :is(.keyboard, .keyboard-ime) {
+  max-width: calc(var(--keyboard-height) * 5);
+  margin-inline: auto;
+}

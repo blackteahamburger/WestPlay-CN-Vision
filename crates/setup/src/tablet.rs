@@ -57,23 +57,35 @@ const HOOKUPS: &str = "def/vehicle/addon_hookup_storage.westplay.sii";
 const UNIT: &str = "wp_tablet";
 
 /// Where a truck takes the tablet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Slot {
     /// Its hanging items, the tablet fixed where they hang from.
     Hanging,
     /// Its dashboard sets, the tablet a set of its own, standing where a set's toys stand (a set's spots are a few
     /// centimetres either side of where it's fitted: the DAF XF Euro 6's 14 cm).
     DashboardSet,
+    /// A mod's named accessory locator, only added when requested explicitly.
+    Custom(String),
 }
 
 impl Slot {
     const ALL: [Self; 2] = [Self::Hanging, Self::DashboardSet];
 
     /// Its folder among a truck's accessories, its definitions' units' last part.
-    pub fn folder(self) -> &'static str {
+    pub fn folder(&self) -> &str {
         match self {
             Self::Hanging => "toyhang",
             Self::DashboardSet => "set_dashbrd",
+            Self::Custom(name) => name,
+        }
+    }
+
+    fn from_folder(name: &str) -> Option<Self> {
+        match name {
+            "toyhang" => Some(Self::Hanging),
+            "set_dashbrd" => Some(Self::DashboardSet),
+            _ if !name.is_empty() && string_to_token(name).is_some() => Some(Self::Custom(name.to_owned())),
+            _ => None,
         }
     }
 }
@@ -89,6 +101,14 @@ pub struct Spot {
 impl Spot {
     pub fn new(truck: &str, slot: Slot) -> Self {
         Self { truck: truck.to_owned(), slot }
+    }
+
+    /// Both names go directly into the SII unit name and the archive path.
+    pub(crate) fn named(truck: &str, slot: &str) -> Option<Self> {
+        if truck.len() > 63 || !truck.split('.').all(|part| !part.is_empty() && string_to_token(part).is_some()) {
+            return None;
+        }
+        Some(Self::new(truck, Slot::from_folder(slot)?))
     }
 }
 
@@ -221,6 +241,7 @@ pub fn files(
         let model = match spot.slot {
             Slot::Hanging => hanging_model(tenths(&spot.truck)),
             Slot::DashboardSet => NAME.to_owned(),
+            Slot::Custom(_) => ON_SLOT.to_owned(),
         };
         files.push((definition_path(spot), accessory(spot, &model).into_bytes()));
     }
@@ -305,6 +326,22 @@ pub fn trucks(files: &GameFiles) -> Result<Vec<Spot>, String> {
         }
     }
     Ok(spots)
+}
+
+/// The exact set of accessories to write and compare on refresh. Apply the active
+/// profile's declarations after merging the game and all installed mods, so an
+/// opt-out also covers slots present in the base game or in more than one mod.
+pub fn mounts(game: &GameFiles, mod_trucks: &[Spot], rules: &BTreeMap<Spot, bool>) -> Vec<Spot> {
+    let Ok(own) = trucks(game) else { return Vec::new() };
+    let mut spots: BTreeSet<_> = own.into_iter().chain(mod_trucks.iter().cloned()).collect();
+    for (spot, &enabled) in rules {
+        if enabled {
+            spots.insert(spot.clone());
+        } else {
+            spots.remove(spot);
+        }
+    }
+    spots.into_iter().filter(|spot| !vehicle_apart(&spot.truck)).collect()
 }
 
 /// The trucks' slots for the tablet in any of `mods` (each an archive or a folder: the installed mods, active in
@@ -399,12 +436,19 @@ fn vehicle_apart(truck: &str) -> bool {
 pub fn trucks_in_mod(path: &Path) -> Vec<Spot> {
     let Ok(archive) = Archive::open(path) else { return Vec::new() };
     let files = GameFiles::new(vec![Mount::Archive(archive)]);
-    let truck_dirs = files.dirs("def/vehicle/truck").unwrap_or_default();
-    truck_dirs
-        .iter()
-        .flat_map(|truck| Slot::ALL.map(|slot| Spot::new(truck, slot)))
-        .filter(|spot| files.read(&definition_path(spot)).is_ok_and(|found| found.is_some()))
-        .collect()
+    // Read custom locators too, including ones whose rule has just been removed.
+    let mut spots = Vec::new();
+    for truck in files.dirs("def/vehicle/truck").unwrap_or_default() {
+        for name in files.dirs(&format!("def/vehicle/truck/{truck}/accessory")).unwrap_or_default() {
+            let Some(slot) = Slot::from_folder(&name) else { continue };
+            let spot = Spot::new(&truck, slot);
+            if files.read(&definition_path(&spot)).is_ok_and(|found| found.is_some()) {
+                spots.push(spot);
+            }
+        }
+    }
+    spots.sort_unstable();
+    spots
 }
 
 /// A spot's tablet, as the game's dashboard sets are defined (`dashbrd_set1.daf.xf_euro6.set_dashbrd`): a part
@@ -835,7 +879,9 @@ mod tests {
     use westplay_mapdata::buildings;
     use westplay_mapdata::files::Mount;
 
-    const HEIGHT: u32 = SCREEN_HEIGHT + 7;
+    fn texture_height() -> u32 {
+        westplay_shared::ScreenLayout::texture_height(westplay_shared::tablet_layout())
+    }
 
     /// The tablet's height (its body's, standing as made): 17.9 cm, an iPad Air's width.
     fn tablet_height() -> f32 {
@@ -862,7 +908,7 @@ mod tests {
 
     #[test]
     fn the_hanging_tablet_hangs_on_its_bar() {
-        let pmg = model(HEIGHT, Origin::Top(0.0)).unwrap();
+        let pmg = model(texture_height(), Origin::Top(0.0)).unwrap();
         let (least, most) = extent(&pmg);
         // The bar from up in the trim, the tablet below it.
         assert!((tablet_height() - 0.1793).abs() < 0.001, "{}", tablet_height());
@@ -881,7 +927,7 @@ mod tests {
     fn the_hanging_tablet_is_held_by_its_clamp() {
         // The mount where the tablet is (turned back from toward the driver): nothing of it inside the tablet, its
         // plate on the top edge, its lips past the glass and the back, down over each.
-        let pmg = model(HEIGHT, Origin::Top(0.0)).unwrap();
+        let pmg = model(texture_height(), Origin::Top(0.0)).unwrap();
         let points = |piece: usize| -> Vec<[f32; 3]> {
             let at = word(&pmg, PIECES_AT).unwrap() as usize + piece * PIECE_SIZE;
             let (positions, count) = (
@@ -929,7 +975,7 @@ mod tests {
         // In the cab, every corner of the tablet and its bar where it is under a hanging point turned round with no
         // pitch (upright, its top edge as level as the model's own: within a millimetre across it).
         let in_cab = |rotation: [f32; 4], level: f32| -> Vec<[f32; 3]> {
-            let pmg = model(HEIGHT, Origin::Top(level)).unwrap();
+            let pmg = model(texture_height(), Origin::Top(level)).unwrap();
             let pmg = &pmg;
             (0..3)
                 .flat_map(|index| {
@@ -969,7 +1015,7 @@ mod tests {
     fn on_a_sets_toy_spot_the_tablet_faces_as_the_spot_does() {
         // A set's spots face back into the cab already: the tablet's front (-z) turned toward +x by TOWARD_DRIVER
         // alone (which the spot's turn round makes toward the driver), and up by its lean.
-        let pmg = model(HEIGHT, Origin::Base(TOWARD_DRIVER)).unwrap();
+        let pmg = model(texture_height(), Origin::Base(TOWARD_DRIVER)).unwrap();
         assert_eq!(word(&pmg, PIECES).unwrap(), 3);
         let at = word(&pmg, PIECES_AT).unwrap() as usize + PIECE_SIZE;
         let normals = word(&pmg[at..], PIECE_NORMALS).unwrap() as usize;
@@ -980,7 +1026,7 @@ mod tests {
 
     #[test]
     fn the_tablet_stands_on_its_stand_its_screen_showing_the_frame() {
-        let pmg = model(HEIGHT, Origin::Base(ON_A_SET)).unwrap();
+        let pmg = model(texture_height(), Origin::Base(ON_A_SET)).unwrap();
         assert_eq!(word(&pmg, PIECES).unwrap(), 3);
         // Read as the map's model reader reads any: its triangles (the body's, the glass's, the stand's three
         // boxes' 12 each).
@@ -1006,7 +1052,7 @@ mod tests {
                 (point, float(&pmg, uvs + v * 36).unwrap(), float(&pmg, uvs + v * 36 + 4).unwrap())
             })
             .collect();
-        let bottom = 720.0 / 727.0;
+        let bottom = SCREEN_HEIGHT as f32 / texture_height() as f32;
         let (us, vs): (Vec<f32>, Vec<f32>) = glass.iter().map(|&(_, u, v)| (u, v)).unzip();
         let extremes = |values: &[f32]| values.iter().fold((f32::MAX, f32::MIN), |(l, m), &v| (l.min(v), m.max(v)));
         assert_eq!(extremes(&us), (0.0, 1.0));
@@ -1095,7 +1141,7 @@ mod tests {
             ]
         );
         let pitches = BTreeMap::from([("daf.xf".to_owned(), -5.0)]);
-        let files = files(&spots, &pitches, "/material/ui/westplay/screen_tablet.tobj", HEIGHT).unwrap();
+        let files = files(&spots, &pitches, "/material/ui/westplay/screen_tablet.tobj", texture_height()).unwrap();
         let defs: Vec<&str> =
             files.iter().map(|(path, _)| path.as_str()).filter(|path| path.starts_with("def/")).collect();
         assert_eq!(
@@ -1152,6 +1198,64 @@ mod tests {
             &files.iter().find(|(path, _)| path.ends_with("westplay_tablet.dds") && path.contains("ui")).unwrap().1;
         assert_eq!((word(icon, 3).unwrap(), word(icon, 4).unwrap()), (256, 256));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tablet_mounts_round_trip_game_mod_and_explicit_custom_slots() {
+        let root = std::env::temp_dir().join(format!("westplay-mounts-{}", std::process::id()));
+        let game = root.join("game");
+        let package = root.join("package");
+        for slot in ["toyhang", "set_dashbrd", "dock_l"] {
+            std::fs::create_dir_all(game.join("def/vehicle/truck/example.car/accessory").join(slot)).unwrap();
+        }
+        for slot in ["example.car/accessory/toyhang", "example.van/accessory/set_dashbrd"] {
+            std::fs::create_dir_all(package.join("def/vehicle/truck").join(slot)).unwrap();
+        }
+        std::fs::create_dir_all(package.join("westplay")).unwrap();
+        std::fs::write(
+            package.join(crate::profiles::TABLET_MOUNTS),
+            "example.car toyhang off\nexample.car dock_l on\nexample.van set_dashbrd off\nexample.van toyhang on",
+        )
+        .unwrap();
+        let files = GameFiles::new(vec![Mount::Folder(game)]);
+        let (mods, apart) = mod_trucks_and_marks(std::slice::from_ref(&package));
+        let defaults = mounts(&files, &mods, &BTreeMap::new());
+        assert_eq!(
+            defaults,
+            [
+                Spot::new("example.car", Slot::Hanging),
+                Spot::new("example.car", Slot::DashboardSet),
+                Spot::new("example.van", Slot::DashboardSet),
+            ]
+        );
+        let rules = crate::profiles::tablet_mounts(&[package], &apart);
+        let actual = mounts(&files, &mods, &rules);
+        let custom = Spot::new("example.car", Slot::Custom("dock_l".into()));
+        assert_eq!(
+            actual,
+            [Spot::new("example.car", Slot::DashboardSet), custom.clone(), Spot::new("example.van", Slot::Hanging)]
+        );
+        let (bytes, _) = crate::game_mod::build_with_tablet_mounts(
+            &files,
+            &actual,
+            &crate::cab_mark::Marks::default(),
+            crate::game::Kind::Ets2,
+            None,
+        )
+        .unwrap();
+        let path = root.join("westplay.scs");
+        std::fs::write(&path, bytes).unwrap();
+        let present = trucks_in_mod(&path);
+        assert_eq!(present, actual);
+        // Disabling the package while it remains installed must restore defaults on refresh.
+        assert_ne!(present, mounts(&files, &mods, &crate::profiles::tablet_mounts(&[], &apart)));
+        let archive = Archive::open(&path).unwrap();
+        let def = String::from_utf8(archive.read(&definition_path(&custom)).unwrap().unwrap()).unwrap();
+        assert!(def.contains("wp_tablet.example.car.dock_l"));
+        assert!(def.contains("westplay_tablet_slot.pmd"));
+        assert!(archive.read(HOOKUPS).unwrap().is_some());
+        drop(archive);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1231,7 +1335,8 @@ mod tests {
         assert_eq!(mod_trucks, hanging(&["daf.xf", "hw.actros_l", "jasper.daf_2021"]));
         // Their vehicles left out where the accessories are written too, whatever list they come in by.
         let given =
-            files(&hanging(&[&first, &second, "daf.xf", "setradt531"]), &BTreeMap::new(), "/s.tobj", HEIGHT).unwrap();
+            files(&hanging(&[&first, &second, "daf.xf", "setradt531"]), &BTreeMap::new(), "/s.tobj", texture_height())
+                .unwrap();
         let written: Vec<&String> =
             given.iter().map(|(path, _)| path).filter(|path| path.starts_with("def/vehicle/truck/")).collect();
         assert_eq!(

@@ -1,0 +1,46 @@
+{
+  "crops": [
+    { "layout": "generic", "part": { "left": 0.005, "right": 0.995, "top": 0.122, "bottom": 0.735 } },
+    { "layout": "daf-2021", "part": { "left": 0.0025, "right": 0.9975, "top": 0.0, "bottom": 1.0 } },
+    { "layout": "iveco-sway", "part": { "left": 0.0025, "right": 0.9975, "top": 0.0, "bottom": 1.0 } },
+    { "layout": "renault-t-2024", "part": { "left": 0.005, "right": 0.995, "top": 0.005, "bottom": 0.995 } },
+    { "layout": "volvo-fh", "part": { "left": 0.0054, "right": 0.9946, "top": 0.0055, "bottom": 0.9945 } },
+    { "layout": "volvo-9700-dd", "part": { "left": 0.0032, "right": 0.9968, "top": 0.0032, "bottom": 0.9968 } },
+    { "layout": "man-tgx-2020", "part": { "left": 0.0, "right": 0.6638888888888889, "top": 0.0, "bottom": 1.0 } }
+  ],
+  "windows": [
+    { "layout": "ob-gps", "part": { "left": 0.0, "right": 1.0, "top": 0.0, "bottom": 1.0 } }
+  ],
+  "copies": [
+    {
+      "layout": "scania-2025-advanced",
+      "sourceLayout": "scania-2025",
+      "screens": "computers_2025.sui",
+      "ownScreens": "westplay_computers_2025_advanced.sui",
+      "interiors": [
+        "def/vehicle/truck/scania.s_2016/interior",
+        "def/vehicle/truck/scania.r_2016/interior"
+      ],
+      "marker": "smartdash_advanced"
+    }
+  ],
+  "interiors": [
+    {
+      "layout": "generic",
+      "directories": [
+        "def/vehicle/truck/scania.s_2016/interior",
+        "def/vehicle/truck/scania.r_2016/interior"
+      ],
+      "skip": "smartdash",
+      "size": [1024, 1024],
+      "missing": "no 7\" interiors"
+    }
+  ],
+  "screens": [
+    { "layout": "generic", "path": "def/vehicle/truck/scania.s_2024e/interior/computers.sui", "size": [1024, 1024] }
+  ],
+  "patchedScreens": [
+    { "layout": "scania-touring", "path": "def/vehicle/bus/scania.touring_23/interior/computers.sui", "size": [1024, 512] },
+    { "layout": "man-lions-24", "path": "def/vehicle/bus/man.lions_24/interior/computers.sui", "size": [1024, 512] }
+  ]
+}

@@ -8,7 +8,7 @@ export type RouteLane = [directions: LaneDirection[], recommended: boolean]
 /**
  * Messages from the WestPlay host to the cabin page (WebView2 web messages). Mirrors the Rust side:
  * `westplay_shared::Telemetry`, `westplay_shared::TruckInfo`, the screen layout the game draws WestPlay on
- * (an id from crates/shared/screen_layouts.txt), and the app's dev commands.
+ * (a layout from crates/shared/screens or an adaptive receiver), and the app's dev commands.
  */
 
 export interface Telemetry {
@@ -186,14 +186,21 @@ export type KeybindAction =
   | 'brightnessUp'
   | 'clusterToggle'
 
+export interface GpsReceiver {
+  navigation: boolean
+  splash: 'default' | 'skip' | 'custom'
+  logo?: string
+}
+
 export type HostMessage =
+  | { type: 'gpsReceivers'; receivers: Record<string, GpsReceiver> }
   | { type: 'telemetry'; data: Telemetry }
   | { type: 'guidance'; line: string }
-  | { type: 'truck'; data: TruckInfo }
+  | { type: 'truck'; data: TruckInfo; vehicleChanged?: boolean }
   | { type: 'job'; data: JobInfo }
   | { type: 'coach'; data: CoachJob; schedule?: CoachSchedule | null }
   /** `null` until the game has drawn a WestPlay screen. Checked against the known ids on arrival. */
-  | { type: 'screen'; layout: string | null }
+  | { type: 'screen'; layout: string | null; tablet?: boolean }
   /** The settings the page applies: whether the truck's own strip stays beside WestPlay
    * (`westplay_host::settings::TruckStrip`), the wallpaper (`null`: none chosen yet) and the player's icon set
    * (`null`: WestPlay's own). Sent as the page loads and whenever they change. */
@@ -235,7 +242,7 @@ export type HostMessage =
   | { type: 'spectrum'; bars: number[] }
   /** Whether the host draws the screen's cursor (into the frames the game takes, where the mouse is at once), or
    * the page draws its own (crates/host cursor.rs). */
-  | { type: 'cursor'; host: boolean }
+  | { type: 'cursor'; host: boolean; point?: [number, number, boolean] | null }
   /** The cities whose garages the player owns, and their headquarters', from their latest save. */
   | { type: 'garages'; owned: string[]; headquarters: string | null }
   /** The game's answer to the page's `route` request `id`. */

@@ -21,12 +21,20 @@ use windows::core::{HSTRING, Interface};
 
 use crate::{bridge, log};
 
+/// One immutable sample for every screen bound during a game frame.
+pub struct Frame<'a> {
+    pub texture: &'a ID3D11Texture2D,
+    pub generation: u32,
+    pub version: u64,
+}
+
 #[derive(Default)]
 pub struct FrameSource {
     generation: u32,
     shared: Option<(ID3D11Texture2D, IDXGIKeyedMutex)>,
     local: Option<ID3D11Texture2D>,
     last_sequence: u64,
+    sampled: Option<u64>,
     has_frame: bool,
 }
 
@@ -56,15 +64,27 @@ impl FrameSource {
         &mut self,
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
-    ) -> Option<(ID3D11Texture2D, u64)> {
-        // SAFETY: the device and context are the game's, alive through its frame (the caller's contract); the
-        // shared texture is copied only while its keyed mutex is held, and released at once.
-        unsafe {
+        game_frame: u64,
+    ) -> Option<Frame<'_>> {
+        // A new app frame can arrive between two binds within one present.
+        // Sample once so all mirrors draw exactly the same version.
+        if self.sampled != Some(game_frame) {
+            self.sampled = Some(game_frame);
             let at = std::time::Instant::now();
-            let answer = unsafe { self.update_inner(device, context) };
+            // SAFETY: called on the render thread with its live device and immediate context.
+            if unsafe { self.update_inner(device, context) }.is_none() {
+                self.has_frame = false;
+            }
             PROBE_NS.fetch_add(at.elapsed().as_nanos() as u64, Ordering::Relaxed);
-            answer
         }
+        if !self.has_frame {
+            return None;
+        }
+        Some(Frame {
+            texture: self.local.as_ref()?,
+            generation: self.generation,
+            version: self.last_sequence,
+        })
     }
 
     /// [`Self::update`]'s body, so that the probe times it whole.
@@ -72,7 +92,7 @@ impl FrameSource {
         &mut self,
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
-    ) -> Option<(ID3D11Texture2D, u64)> {
+    ) -> Option<()> {
         unsafe {
             let host = &bridge::get()?.host;
             if !bridge::host_alive() {
@@ -95,6 +115,10 @@ impl FrameSource {
                 // success code, so compare the raw HRESULT.
                 let acquired = (Interface::vtable(mutex).AcquireSync)(mutex.as_raw(), FRAME_KEY, 0);
                 if acquired.0 == 0 {
+                    if host.frame_generation.load(Ordering::Acquire) != generation {
+                        let _ = mutex.ReleaseSync(FRAME_KEY);
+                        return None;
+                    }
                     context.CopyResource(local, shared);
                     let _ = mutex.ReleaseSync(FRAME_KEY);
                     self.last_sequence = sequence;
@@ -105,7 +129,7 @@ impl FrameSource {
                     PROBE_MISSED.fetch_add(1, Ordering::Relaxed);
                 }
             }
-            self.has_frame.then(|| (local.clone(), self.last_sequence))
+            Some(())
         }
     }
 
@@ -139,7 +163,7 @@ impl FrameSource {
             let mutex: IDXGIKeyedMutex = shared.cast()?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             shared.GetDesc(&mut desc);
-            // The screens copy it whole, into the game's own textures: only the frame they're made for.
+            // The controller and cluster must exactly fill the texture.
             if let Err(problem) = frame_fits(desc.Width, desc.Height, desc.Format, desc.SampleDesc.Count) {
                 return Err(windows::core::Error::new(E_INVALIDARG, format!("refused: {problem}")));
             }
@@ -168,10 +192,6 @@ impl FrameSource {
     }
 }
 
-/// Whether a shared texture is a frame the screens can take ([`SCREEN_WIDTH`] x [`FRAME_HEIGHT`], one
-/// sample, B8G8R8A8 as the app makes them), or what's wrong with it: the screens copy it whole into the
-/// game's screen textures, and a copy between textures that don't match is undefined in the game's driver.
-/// The frame carries the cabin page's 720 rows on its top half and the cluster page's on the bottom half.
 fn frame_fits(width: u32, height: u32, format: DXGI_FORMAT, samples: u32) -> Result<(), String> {
     if (width, height) != (SCREEN_WIDTH, FRAME_HEIGHT) {
         return Err(format!("{width} x {height}, not {SCREEN_WIDTH} x {FRAME_HEIGHT}"));
@@ -198,7 +218,7 @@ mod tests {
         assert!(frame_fits(1920, 1080, format, 1).is_err());
         assert!(frame_fits(800, 480, format, 1).is_err());
         // The frame before the cluster's: one page only.
-        assert!(frame_fits(SCREEN_WIDTH, SCREEN_HEIGHT, format, 1).is_err());
+        assert!(frame_fits(SCREEN_WIDTH, westplay_shared::SCREEN_HEIGHT, format, 1).is_err());
         assert!(frame_fits(SCREEN_WIDTH, FRAME_HEIGHT + 1, format, 1).is_err());
         assert!(frame_fits(SCREEN_WIDTH, FRAME_HEIGHT, DXGI_FORMAT_R8G8B8A8_UNORM, 1).is_err());
         assert!(frame_fits(SCREEN_WIDTH, FRAME_HEIGHT, format, 4).is_err());

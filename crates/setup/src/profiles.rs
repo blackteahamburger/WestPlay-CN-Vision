@@ -8,6 +8,7 @@
 //! is drawn from (cities, countries, companies, roads' looks, prefabs) change its names and places. What
 //! the mod declares (its manifest's categories: `map`, `truck`…) is kept to show, as some declare none.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -16,6 +17,7 @@ use westplay_mapdata::save;
 use westplay_mapdata::sii::Unit;
 
 use crate::game::{Game, Kind};
+use crate::tablet::Spot;
 
 /// A profile of the player's. Serialized for the map builder's process (`map_builder`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -159,6 +161,15 @@ pub fn find(kind: Kind, game_documents: &Path, steam_user: Option<&Path>, game: 
     profiles
 }
 
+/// Use the same profile for tablet placement and receiver authorisation.
+/// Without a log selection there must be exactly one possible profile.
+pub fn selected_index(profiles: &[Profile], selected: Option<&str>) -> Option<usize> {
+    match selected {
+        Some(name) => profiles.iter().position(|p| p.name == name),
+        None => (profiles.len() == 1).then_some(0),
+    }
+}
+
 /// Every profile's `profile.sii` for the game `kind`: its own profiles', Steam's, and Steam Cloud's for the Steam
 /// account signed in (`steam_user`), sorted: what a profile's active mods are read from (a change to one rewrites its
 /// file).
@@ -178,6 +189,120 @@ pub fn profile_files(kind: Kind, game_documents: &Path, steam_user: Option<&Path
 /// Where Steam Cloud keeps the game `kind`'s profiles for a Steam account (`user`, its folder in Steam's `userdata`).
 pub fn cloud_profiles(kind: Kind, user: &Path) -> PathBuf {
     user.join(kind.steam_app()).join("remote").join("profiles")
+}
+
+/// A package's per-vehicle tablet accessory declarations, independent of GPS handover.
+pub const TABLET_MOUNTS: &str = "westplay/tablet_mounts.txt";
+
+/// One `<truck.id> <accessory_slot> on|off` per line, e.g. `example.car toyhang off`.
+/// Files are in the selected profile's load order. The last valid line for a spot
+/// wins. Unmentioned slots retain their automatic placement. An `on` declaration
+/// cannot enable the tablet in vehicles where the plugin blanks its display.
+pub fn tablet_mounts(files: &[PathBuf], apart: &[u64]) -> BTreeMap<Spot, bool> {
+    let mut rules = BTreeMap::new();
+    for file in files {
+        let Some(bytes) = ModFiles::open(file).ok().and_then(|package| package.read(TABLET_MOUNTS)) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else { continue };
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            let mut fields = line.split('#').next().unwrap_or_default().split_whitespace();
+            let (Some(truck), Some(slot), Some(state), None) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let enabled = match state {
+                "on" => true,
+                "off" => false,
+                _ => continue,
+            };
+            if let Some(spot) = Spot::named(truck, slot)
+                && !(enabled && westplay_shared::vehicle_marked(truck, apart))
+            {
+                rules.insert(spot, enabled);
+            }
+        }
+    }
+    rules
+}
+
+/// One complete declaration per bare vehicle ID. A higher-priority package
+/// replaces the whole declaration, including the absence of artwork or mirrors.
+pub type GpsReceivers = BTreeMap<String, GpsReceiver>;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GpsReceiver {
+    pub controllers: Vec<[u32; 2]>,
+    #[serde(default)]
+    pub mirrors: Vec<[u32; 2]>,
+    pub navigation: bool,
+    pub splash: String,
+    /// Decoded and validated from this same package, never from a JSON path.
+    #[serde(skip)]
+    pub logo: Option<Vec<u8>>,
+}
+
+const RECEIVERS: &str = "westplay/receivers.json";
+
+pub fn gps_receivers(files: &[PathBuf]) -> GpsReceivers {
+    let mut receivers = GpsReceivers::new();
+    for file in files {
+        let Ok(package) = ModFiles::open(file) else { continue };
+        let Some(bytes) = package.read(RECEIVERS) else { continue };
+        let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        let Ok(serde_json::Value::Object(entries)) = serde_json::from_slice(json) else { continue };
+        for (id, entry) in entries {
+            if let Some(receiver) = gps_receiver(&package, &id, entry) {
+                receivers.insert(id, receiver);
+            }
+        }
+    }
+    receivers
+}
+
+fn gps_receiver(package: &ModFiles, id: &str, entry: serde_json::Value) -> Option<GpsReceiver> {
+    use westplay_mapdata::token::string_to_token;
+    use westplay_shared::receiver::Receiver;
+
+    // The SDK can add "vehicle." before the ID in TruckInfo's 64-byte field.
+    if id.len() > 64 - "vehicle.".len()
+        || id.starts_with("vehicle.")
+        || !id.split('.').all(|part| !part.is_empty() && string_to_token(part).is_some())
+        || !entry.is_object()
+    {
+        return None;
+    }
+    let mut receiver: GpsReceiver = serde_json::from_value(entry).ok()?;
+    let valid = |&[w, h]: &[u32; 2], mirror| {
+        Receiver::identify(w, h).and_then(Receiver::from_index).is_some_and(|r| r.mirror == mirror)
+    };
+    if receiver.controllers.is_empty()
+        || !receiver.controllers.iter().all(|size| valid(size, false))
+        || !receiver.mirrors.iter().all(|size| valid(size, true))
+    {
+        return None;
+    }
+    match receiver.splash.as_str() {
+        "default" | "skip" => {}
+        "custom" => receiver.logo = Some(package.read(&format!("westplay/boot/{id}.png")).filter(|p| boot_png(p))?),
+        _ => return None,
+    }
+    Some(receiver)
+}
+
+fn boot_png(bytes: &[u8]) -> bool {
+    if bytes.len() > 256 * 1024 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return false;
+    }
+    let Ok(mut reader) = png::Decoder::new(std::io::Cursor::new(bytes)).read_info() else { return false };
+    let (width, height) = reader.info().size();
+    if !(1..=2048).contains(&width) || !(1..=2048).contains(&height) {
+        return false;
+    }
+    let Some(size) = reader.output_buffer_size() else { return false };
+    reader.next_frame(&mut vec![0; size]).is_ok() && reader.finish().is_ok()
 }
 
 /// Each profile's active mods' files, as it lists them (the last over the others): mods not found left out.
@@ -508,6 +633,158 @@ impl ModFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn size(mirror: bool) -> [u32; 2] {
+        let (w, h) = westplay_shared::receiver::Receiver::new(16, 9, mirror).unwrap().texture();
+        [w, h]
+    }
+
+    fn declaration() -> serde_json::Value {
+        serde_json::json!({"controllers": [size(false)], "navigation": true, "splash": "default"})
+    }
+
+    #[test]
+    fn tablet_mounts_follow_profile_priority_per_spot_independently_of_gps() {
+        let root = std::env::temp_dir().join(format!("wp-tablet-rules-{}", std::process::id()));
+        let lower = root.join("lower");
+        let higher = root.join("higher.scs");
+        let receiver = root.join("receiver");
+        for dir in [&lower, &receiver] {
+            std::fs::create_dir_all(dir.join("westplay")).unwrap();
+        }
+        let data = serde_json::json!({"example.car": declaration()});
+        std::fs::write(receiver.join(RECEIVERS), data.to_string()).unwrap();
+        assert!(tablet_mounts(&[receiver], &[]).is_empty());
+        std::fs::write(
+            lower.join(TABLET_MOUNTS),
+            "\u{feff}example.car toyhang off\r\nexample.car set_dashbrd off # keep the native display\n\
+             example.van toyhang on\nexample.van toyhang off\n",
+        )
+        .unwrap();
+        let lines = b"example.car toyhang on\nexample.car dock_2 on\nblocked.car dock_2 on\n\
+                      example.car toyhang invalid\nexample.van toyhang on extra\n\
+                      ../def toyhang off\ncar..abc toyhang on\n* toyhang off\n\
+                      example.car ../abc on\nexample.car a.b on\nexample.car toolongforscs on\n\
+                      # comment\nmissing slot\n";
+        std::fs::write(&higher, crate::game_mod::zip(&[(TABLET_MOUNTS.into(), lines.to_vec())])).unwrap();
+        let apart = [westplay_mapdata::cityhash::city_hash64(b"blocked.car")];
+        let spot = |truck, slot| Spot::named(truck, slot).unwrap();
+        let expected = BTreeMap::from([
+            (spot("example.car", "toyhang"), true),
+            (spot("example.car", "set_dashbrd"), false),
+            (spot("example.car", "dock_2"), true),
+            (spot("example.van", "toyhang"), false),
+        ]);
+        assert_eq!(tablet_mounts(&[lower.clone(), higher.clone()], &apart), expected);
+        let reversed = tablet_mounts(&[higher, lower], &apart);
+        assert_eq!(reversed.get(&spot("example.car", "toyhang")), Some(&false));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn gps_receivers_require_bare_ids_that_fit_the_sdk_even_with_its_prefix() {
+        let package = ModFiles::Folder(PathBuf::new());
+        let valid = |id: &str| gps_receiver(&package, id, declaration()).is_some();
+        assert!(valid("example.car_2") && valid("model"));
+        for id in ["", "../def", "*", ".bad", "bad.", "a..b", "vehicle.model", "uppercase.A", "thirteen_char"] {
+            assert!(!valid(id), "{id}");
+        }
+        let longest = format!("{}abcd", "abcdefghijkl.".repeat(4));
+        assert_eq!(longest.len() + "vehicle.".len(), 64);
+        assert!(valid(&longest));
+        assert!(!valid(&format!("{longest}e")));
+        assert!(gps_receivers(&[]).is_empty());
+    }
+
+    #[test]
+    fn gps_receivers_require_explicit_roles_and_reject_bad_dimensions() {
+        use serde_json::json;
+        use westplay_shared::{SCREEN_WIDTH, ScreenLayout, tablet_layout};
+
+        let package = ModFiles::Folder(PathBuf::new());
+        let parse = |value| gps_receiver(&package, "example.car", value);
+        let valid = parse(declaration()).unwrap();
+        assert!(valid.navigation && valid.mirrors.is_empty() && valid.logo.is_none());
+        for field in ["controllers", "navigation", "splash"] {
+            let mut value = declaration();
+            value.as_object_mut().unwrap().remove(field);
+            assert!(parse(value).is_none(), "{field}");
+        }
+        for (field, bad) in [
+            ("controllers", json!([])),
+            ("controllers", json!([size(true)])),
+            ("controllers", json!([[SCREEN_WIDTH, ScreenLayout::texture_height(tablet_layout())]])),
+            ("controllers", json!([size(false), [0, 0]])),
+            ("mirrors", json!([size(false)])),
+            ("mirrors", json!([[1, 2, 3]])),
+            ("mirrors", json!(null)),
+            ("navigation", json!("true")),
+            ("splash", json!("other")),
+            ("logo", json!("some/path.png")),
+        ] {
+            let mut value = declaration();
+            value[field] = bad;
+            assert!(parse(value).is_none(), "{field}");
+        }
+        assert!(parse(json!([[size(false)], [], true, "default"])).is_none());
+    }
+
+    #[test]
+    fn gps_receivers_replace_whole_entries_only_after_validating_their_own_artwork() {
+        use serde_json::json;
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!("wp-receivers-{}", std::process::id()));
+        let folder = root.join("folder");
+        let archive = root.join("higher.scs");
+        fs::create_dir_all(folder.join("westplay/boot")).unwrap();
+        let mut image = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut image, 1, 1).write_header().unwrap();
+            encoder.write_image_data(&[255]).unwrap();
+        }
+        assert!(boot_png(&image));
+        assert!(!boot_png(&image[..image.len() - 16]));
+        assert!(!boot_png(b"<svg/>"));
+        for id in ["car", "van", "other"] {
+            fs::write(folder.join(format!("westplay/boot/{id}.png")), &image).unwrap();
+        }
+        let custom = json!({
+            "controllers": [size(false)], "mirrors": [size(true)], "navigation": true, "splash": "custom"
+        });
+        let lower = json!({"car": custom, "van": custom, "other": declaration()});
+        fs::write(folder.join(RECEIVERS), format!("\u{feff}{lower}")).unwrap();
+        let higher = json!({
+            "car": {"controllers": [size(false)], "mirrors": [], "navigation": false, "splash": "skip"},
+            "van": custom, // No PNG in this package. Do not borrow the lower package's.
+            "other": custom, // A truncated PNG cannot replace a valid declaration.
+            "bad": {"controllers": []},
+            "extra": declaration()
+        });
+        fs::write(
+            &archive,
+            crate::game_mod::zip(&[
+                (RECEIVERS.into(), higher.to_string().into_bytes()),
+                ("westplay/boot/car.png".into(), image.clone()),
+                ("westplay/boot/other.png".into(), image[..image.len() - 16].to_vec()),
+            ]),
+        )
+        .unwrap();
+        let chosen = gps_receivers(&[folder.clone(), archive.clone()]);
+        let reversed = gps_receivers(&[archive, folder]);
+        fs::remove_dir_all(root).unwrap();
+
+        assert_eq!(chosen.len(), 4);
+        let car = &chosen["car"];
+        assert_eq!(car.splash, "skip");
+        assert!(!car.navigation && car.mirrors.is_empty() && car.logo.is_none());
+        assert_eq!(chosen["other"].splash, "default");
+        assert!(chosen["other"].logo.is_none());
+        assert_eq!(chosen["extra"].splash, "default");
+        assert_eq!(chosen["van"].logo.as_ref(), Some(&image));
+        assert_eq!(reversed["car"], chosen["van"]);
+        assert_eq!(reversed["car"].mirrors, [size(true)]);
+    }
 
     /// The mods installed on this PC for its game (the Documents folder's `mod` and the Workshop), printed.
     #[test]

@@ -57,6 +57,8 @@ pub struct PartSpeakers {
 
 pub struct PlayerWatch {
     pub updates: Receiver<Player>,
+    /// The selected profile's declarations, available even before its first save.
+    pub receivers: Receiver<(Kind, profiles::GpsReceivers)>,
     pub speakers: Receiver<PartSpeakers>,
     trucks: Sender<TruckInfo>,
 }
@@ -71,6 +73,7 @@ impl PlayerWatch {
     /// one closes, the last one's.
     pub fn start(bridge: Arc<BridgeMapping>) -> Self {
         let (sender, updates) = mpsc::channel();
+        let (receiver_sender, receivers) = mpsc::channel();
         let (speakers_sender, speakers) = mpsc::channel();
         let (trucks, truck_updates) = mpsc::channel::<TruckInfo>();
         let _ = std::thread::Builder::new().name("westplay-player".into()).spawn(move || {
@@ -80,6 +83,7 @@ impl PlayerWatch {
             let mut documents = places::game_documents(kind);
             let mut game = game::find(kind).into_iter().next();
             let mut last: Option<(PathBuf, SystemTime, Option<SystemTime>)> = None;
+            let mut declarations = ReceiverWatch::default();
             // The truck the player is in, the save's trucks and the profile's mods' files (in load order), and
             // what the parts' speakers were last found from.
             let mut truck: Option<TruckInfo> = None;
@@ -97,6 +101,9 @@ impl PlayerWatch {
                     && played != kind
                 {
                     kind = played;
+                    // The host invalidates the previous game's registry immediately.
+                    // Only publish this game's table once we know what it contains.
+                    declarations = ReceiverWatch::default();
                     documents = places::game_documents(kind);
                     game = game::find(kind).into_iter().next();
                     // Its saves, its trucks and its mods, from the start.
@@ -110,9 +117,9 @@ impl PlayerWatch {
                 // options the game's `-homedir` is in — then they'd be missed for the whole run (2026-12-06: a
                 // player's timetable had no legs until WestPlay was restarted). Looked for again here instead.
                 let mut latest = None;
+                let mut selected = documents.as_deref().and_then(profiles::selected);
                 for _ in 0..2 {
                     latest = documents.as_deref().and_then(|dir| {
-                        let selected = profiles::selected(dir);
                         let of_selected = selected.as_deref().and_then(|name| {
                             save::latest_of(dir, userdata.as_deref(), kind.steam_app(), |folder| {
                                 profiles::name_from_folder(folder).as_deref() == Some(name)
@@ -125,6 +132,17 @@ impl PlayerWatch {
                     }
                     documents = places::game_documents(kind);
                     game = game::find(kind).into_iter().next();
+                    selected = documents.as_deref().and_then(profiles::selected);
+                }
+                // A save from another profile is still useful for player data, never for screen control.
+                let rules = match documents.as_deref() {
+                    Some(dir) => declarations.scan(kind, dir, userdata.as_deref(), game.as_ref(), selected.as_deref()),
+                    None => declarations.update(&[]),
+                };
+                if let Some(rules) = rules
+                    && receiver_sender.send((kind, rules)).is_err()
+                {
+                    return;
                 }
                 let stamped = latest.and_then(|path| Some((std::fs::metadata(&path).ok()?.modified().ok()?, path)));
                 if stamped.is_none() && !said_missing {
@@ -132,7 +150,7 @@ impl PlayerWatch {
                     log!(
                         "save: none found (documents {:?}, profile {:?}, steam user {:?})",
                         documents.as_deref().map(Path::display),
-                        documents.as_deref().and_then(profiles::selected),
+                        selected,
                         places::steam_user().as_deref().map(Path::display)
                     );
                 } else if stamped.is_some() {
@@ -210,7 +228,68 @@ impl PlayerWatch {
                 }
             }
         });
-        Self { updates, speakers, trucks }
+        Self { updates, receivers, speakers, trucks }
+    }
+}
+
+type FileStamps = Vec<(PathBuf, u64, SystemTime)>;
+
+#[derive(Default)]
+struct ReceiverWatch {
+    selection: Option<(Option<String>, FileStamps)>,
+    files: Vec<PathBuf>,
+    stamps: Option<FileStamps>,
+    published: Option<profiles::GpsReceivers>,
+}
+
+impl ReceiverWatch {
+    fn scan(
+        &mut self,
+        kind: Kind,
+        documents: &Path,
+        steam_user: Option<&Path>,
+        game: Option<&game::Game>,
+        selected: Option<&str>,
+    ) -> Option<profiles::GpsReceivers> {
+        // Finding every mod in every profile opens all the archives. Only
+        // repeat that work when the selection or the active mod lists change.
+        let paths = profiles::profile_files(kind, documents, steam_user);
+        let key = Self::stamps(&paths).map(|files| (selected.map(str::to_owned), files));
+        if key.is_none() || self.selection != key {
+            let all = profiles::find(kind, documents, steam_user, game);
+            self.files = profiles::selected_index(&all, selected)
+                .into_iter()
+                .flat_map(|i| all[i].mods.iter().filter_map(|m| m.files.clone()))
+                .collect();
+            self.selection = key;
+        }
+        let files = std::mem::take(&mut self.files);
+        let changed = self.update(&files);
+        self.files = files;
+        changed
+    }
+
+    fn stamps(files: &[PathBuf]) -> Option<FileStamps> {
+        // An archive may be replaced in place. A folder timestamp misses nested edits.
+        files.iter().map(|path| {
+            let meta = std::fs::metadata(path).ok()?;
+            meta.is_file().then_some((path.clone(), meta.len(), meta.modified().ok()?))
+        }).collect()
+    }
+
+    /// Report the first result (including an empty table), then changes only.
+    fn update(&mut self, files: &[PathBuf]) -> Option<profiles::GpsReceivers> {
+        let stamps = Self::stamps(files);
+        if stamps.is_some() && self.stamps == stamps {
+            return None;
+        }
+        self.stamps = stamps;
+        let rules = profiles::gps_receivers(files);
+        if self.published.as_ref() == Some(&rules) {
+            return None;
+        }
+        self.published = Some(rules.clone());
+        Some(rules)
     }
 }
 
@@ -318,6 +397,27 @@ fn time_zones(config: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn receiver_selection_matches_setup_even_without_a_save() {
+        use super::{Kind, profiles::{Profile, selected_index}};
+
+        let profiles = ["recent", "new"].map(|name| Profile { name: name.into(), ..Profile::new_player(Kind::Ets2) });
+        assert_eq!(selected_index(&profiles, Some("new")), Some(1));
+        assert_eq!(selected_index(&profiles, None), None);
+        assert_eq!(selected_index(&profiles[..1], None), Some(0));
+        assert_eq!(selected_index(&profiles[..1], Some("missing")), None);
+        assert_eq!(selected_index(&[], None), None);
+    }
+
+    #[test]
+    fn missing_profile_publishes_an_empty_table_once_per_game() {
+        let mut watch = super::ReceiverWatch::default();
+        assert_eq!(watch.update(&[]), Some(Default::default()));
+        assert_eq!(watch.update(&[]), None);
+        watch = super::ReceiverWatch::default();
+        assert_eq!(watch.update(&[]), Some(Default::default()));
+    }
 
     #[test]
     fn reads_whether_the_profile_is_in_miles() {

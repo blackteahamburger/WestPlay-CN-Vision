@@ -1,6 +1,7 @@
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { postToHost } from '../../shared/host'
 import type { PowerPhase } from '../state/power'
+import { receiverLogo } from '../state/screen'
 import { useLive } from '../state/store'
 import { logoBrands } from './brand'
 import './boot.css'
@@ -46,7 +47,8 @@ function logoSources(brandId: string, brand: string): LogoSource[] {
  */
 function BrandSplash() {
   const truck = useLive((state) => state.truck)
-  const [attempt, setAttempt] = useState(0)
+  const logo = useLive(receiverLogo)
+  const [failed, setFailed] = useState<readonly string[]>([])
   // For the host's startup log: the moment the logo is on the page.
   useEffect(() => {
     if (truck) postToHost({ type: 'startup', stage: 'truck logo shown' })
@@ -54,15 +56,18 @@ function BrandSplash() {
   if (!truck) return null
 
   const sources = logoSources(truck.brandId, truck.brand)
+  if (logo) sources.unshift({ src: 'data:image/png;base64,' + logo, color: true })
+  // A late package may add a logo while we're trying the fallback sources.
+  const source = sources.find(({ src }) => !failed.includes(src))
   return (
     <div className="boot-brand">
-      {attempt < sources.length ? (
+      {source ? (
         <img
-          key={sources[attempt].src}
-          className={sources[attempt].color ? 'boot-brand-logo color' : 'boot-brand-logo'}
-          src={sources[attempt].src}
+          key={source.src}
+          className={source.color ? 'boot-brand-logo color' : 'boot-brand-logo'}
+          src={source.src}
           alt=""
-          onError={() => setAttempt((current) => current + 1)}
+          onError={() => setFailed((current) => [...current, source.src])}
         />
       ) : (
         <span className="boot-brand-wordmark">{truck.brand}</span>
@@ -79,26 +84,30 @@ function BrandSplash() {
  */
 function WestPlayIntro() {
   const wordmark = useRef<HTMLSpanElement>(null)
-  const [shift, setShift] = useState(0)
 
   useLayoutEffect(() => {
-    const element = wordmark.current
-    if (!element) return
+    const text = wordmark.current
+    const intro = text?.parentElement
+    const screen = intro?.parentElement
+    if (!text || !intro || !screen) return
     const measure = () => {
-      const gap = parseFloat(getComputedStyle(element.parentElement!).columnGap) || 0
-      setShift((element.offsetWidth + gap) / 2)
+      // Use untransformed sizes. The mark and the text move as a single unit,
+      // with room at the edges of a rounded phone screen.
+      const gap = parseFloat(getComputedStyle(intro).columnGap) || 0
+      const fit = Math.min(1, (screen.clientWidth * 0.9) / intro.offsetWidth, (screen.clientHeight * 0.9) / intro.offsetHeight)
+      intro.style.setProperty('--mark-shift', `${(text.offsetWidth + gap) / 2}px`)
+      intro.style.scale = String(fit)
     }
     measure()
-    // Measure again once the web font is in: a fallback font has a different width.
-    let active = true
-    document.fonts.ready.then(() => active && measure())
-    return () => {
-      active = false
-    }
+    // The display can change mid-boot and the web font can replace a wider fallback.
+    const observer = new ResizeObserver(measure)
+    observer.observe(intro)
+    observer.observe(screen)
+    return () => observer.disconnect()
   }, [])
 
   return (
-    <div className="boot-intro" style={{ '--mark-shift': `${shift}px` } as CSSProperties}>
+    <div className="boot-intro">
       <span className="boot-intro-mark">
         <img src="/westplay.png" alt="" />
       </span>

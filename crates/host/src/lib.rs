@@ -58,7 +58,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
-use westplay_shared::{BridgeMapping, JobInfo, Keybind, Telemetry, TrailerInfo, TruckInfo, screen_layouts};
+use westplay_shared::{BridgeMapping, JobInfo, Keybind, Telemetry, TrailerInfo, TruckInfo};
 use windows::Win32::Foundation::LUID;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
@@ -448,7 +448,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     let _ = std::fs::create_dir_all(&maps_dir);
                     view.map_folder_to_any_page("westplay.maps", &maps_dir)?;
                     stage.add_cluster(&view)?;
-                    stage.set_cluster_place(westplay_shared::page_height(westplay_shared::cluster_layout_index()))?;
+                    stage.set_cluster_place(westplay_shared::CLUSTER_PAGE_HEIGHT)?;
                     view.navigate(&page_address(root, "cluster.html"))?;
                     let shown = config.settings.get().screen.cluster;
                     stage.show_cluster(shown)?;
@@ -512,6 +512,12 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
     let traffic_lights = traffic_lights::TrafficLights::new();
     let mut last_traffic_light: Option<traffic_lights::Light> = None;
     let mut last_truck: Option<TruckInfo> = None;
+    let mut last_vehicle = None;
+    let mut receivers = westplay_setup::profiles::GpsReceivers::default();
+    let mut bundled = Vec::new();
+    let mut receiver_game = None;
+    let mut registered_truck = None;
+    let mut receiver_message = None;
     let mut last_job: Option<JobInfo> = None;
     // The passenger job's leg (the SDK's `bus_job`): the cab's timetable app shows where the coach is in its
     // itinerary, and only while there is one. Sent again to a reloaded page.
@@ -548,6 +554,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
         left: 0,
         top: 0,
         width: config.width,
+        columns: config.width,
         rows: config.height,
         height: config.height,
     };
@@ -561,7 +568,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
     // The screen's cursor, drawn into the frames the game takes (cursor.rs), and whether the page was last told the
     // host draws it (`None`: not told since it loaded).
     let mut cursor = cursor::Cursor::new(Instant::now());
-    let mut cursor_told: Option<bool> = None;
+    let mut cursor_told = None;
     // Whether what's under the cursor is light, as last read from the frame (`capture::Capture::light_under`).
     let mut cursor_light: Option<bool> = None;
     // What the player's latest save says (their garages, a map WestPlay doesn't allow), kept to send again
@@ -745,12 +752,8 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
         // A captured frame that came before its turn goes out now that it's due.
         // The cursor drawn over it where the mouse is now, the page squeezed into the frame as it's laid out.
         if let Some(pipeline) = &pipeline {
-            let placement = cursor::Placement {
-                left: page_place.left as f32,
-                top: page_place.top as f32,
-                squeeze: page_place.rows as f32 / page_place.height.max(1) as f32,
-            };
-            pipeline.capture.flush(cursor.look(Instant::now()), placement);
+            let look = cursor.look_for_page(Instant::now(), page_place.width, page_place.height);
+            pipeline.capture.flush(look, page_place.into());
             if let Some(tap) = &tap {
                 pipeline.capture.mirror(tap);
             }
@@ -762,12 +765,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 cursor_light = Some(light);
                 cursor.set_light(light, Instant::now());
             }
-        }
-        // The page told whether the host draws the cursor (it draws its own where the host can't).
-        let drawn = pipeline.as_ref().is_some_and(|pipeline| pipeline.capture.draws_cursor());
-        if cursor_told != Some(drawn) {
-            cursor_told = Some(drawn);
-            let _ = webview.post_json(&cursor_message(drawn));
         }
         // The page's process failed (a crash, or hung): load it again, and it gets the current state again
         // as it announces itself. The browser's: this WebView is gone, so start over (`BrowserGone`).
@@ -1251,7 +1248,15 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             let running = is_running(bridge.bridge().plugin.pid.load(Ordering::Relaxed));
             if running != game_running {
                 game_running = running;
-                if !running {
+                if running {
+                    // The page drops its screen state on exit. Resend the full
+                    // snapshot on reconnect even when the same truck returns.
+                    last_truck = None;
+                    last_vehicle = None;
+                    last_layout = None;
+                    last_telemetry = None;
+                    registered_truck = None;
+                } else {
                     players_closing = true;
                     log!("the game closed: its web players are closed");
                     // Its plugin file is free now: a build's other than this one is put right without a restart.
@@ -1330,7 +1335,8 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 pipeline = None;
                 generation_counter = generation_counter.wrapping_add(1);
                 let generation = ((std::process::id() & 0x00ff_ffff) << 8) | (generation_counter & 0xff);
-                match build_pipeline(&config, &stage, &bridge, wanted, generation) {
+                host.frame_seq.store(0, Ordering::Release);
+                match build_pipeline(&stage, &bridge, wanted, generation) {
                     Ok(built) => {
                         startup::mark(if wanted.is_some() {
                             "host: capturing for the game's GPU"
@@ -1474,8 +1480,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             for (slot, value) in host.keybinds.iter().zip(config.settings.get().keybinds.bridge_values()) {
                 slot.store(value, Ordering::Release);
             }
-            // Which of the two screens WestPlay fills (Truck Screen › Display priority): the plugin keeps the
-            // other one as the game's own.
             host.tablet_first.store(u32::from(config.settings.get().screen.tablet_first), Ordering::Release);
             // WestPlay's page on the instrument cluster: the plugin fills the cluster's texture while it's on, and
             // the frame's bottom half is drawn (nothing drawn there leaves it transparent over the game's own).
@@ -1556,6 +1560,12 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             app.zoom_by(mouse.zoom);
         }
         cursor.follow(mouse, Instant::now());
+        // Only send positions to the software fallback. Native painting needs no WebView round trip.
+        let drawn = pipeline.as_ref().is_some_and(|p| p.capture.draws_cursor());
+        let point = (!drawn && mouse.active).then_some((mouse.x, mouse.y, mouse.pressed));
+        if cursor_told != Some((drawn, point)) && webview.post_json(&cursor_message(drawn, point)).is_ok() {
+            cursor_told = Some((drawn, point));
+        }
         // Use the same STA and WebView route as the in-game pointer, with a separate gesture state.
         if let Some(server) = &lan {
             let pointer = remote_pointer.get_or_insert_with(|| Pointer::new(page_place.width, page_place.height));
@@ -1672,6 +1682,17 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             }
         }
 
+        while let Ok((kind, rules)) = player_watch.receivers.try_recv() {
+            if receiver_game != Some(kind) {
+                bundled = westplay_setup::game_mod::bundled_receivers(kind);
+                receiver_game = Some(kind);
+            }
+            registered_truck = None;
+            receivers = rules;
+            let message = receivers_message(&receivers);
+            let _ = webview.post_json(&message);
+            receiver_message = Some(message);
+        }
         while let Ok(player) = player_watch.updates.try_recv() {
             bus_schedule = player.bus.clone();
             stop_names = player.stops.clone();
@@ -1706,6 +1727,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     last_telemetry = None;
                     fatigue_sent = None;
                     last_truck = None;
+                    last_vehicle = None;
                     last_job = None;
                     last_trailer = None;
                     last_coach = None;
@@ -1771,7 +1793,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                         let _ = webview.post_json(message);
                     }
                     let youtube = youtube_message.iter().chain(&youtube_account_message);
-                    let all = player_messages.iter().chain(route).chain(&weather_message).chain(youtube);
+                    let all = player_messages.iter().chain(&receiver_message).chain(route).chain(&weather_message).chain(youtube);
                     for message in all {
                         let _ = webview.post_json(message);
                     }
@@ -3070,16 +3092,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 let _ = webview.post_json(&message.to_string());
             }
             let plugin = &bridge.bridge().plugin;
-            // A write the game never finished (it crashed in the middle) reads as nothing: nothing to send. A
-            // game that closed leaves its last telemetry behind: not sent (a page reloading would power on).
-            if game_running
-                && let Some(telemetry) = plugin.telemetry.read()
-                && last_telemetry != Some(telemetry)
-            {
-                last_telemetry = Some(telemetry);
-                let message = serde_json::json!({ "type": "telemetry", "data": telemetry });
-                let _ = webview.post_json(&message.to_string());
-            }
             // The traffic light ahead: the worker reads the game's semaphores from where the truck is; the
             // page is told when it changes (its state or countdown).
             if game_running {
@@ -3125,7 +3137,8 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     log!("speakers: {id} ({plate}): no coach body on {} axles", truck.axles);
                 }
                 player_watch.truck(truck);
-                let message = serde_json::json!({ "type": "truck", "data": truck });
+                let changed = vehicle_changed(&mut last_vehicle, truck);
+                let message = serde_json::json!({ "type": "truck", "data": truck, "vehicleChanged": changed });
                 let _ = webview.post_json(&message.to_string());
             }
             if let Some(job) = plugin.job.read()
@@ -3178,13 +3191,45 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 let message = serde_json::json!({ "type": "trailer", "data": trailer });
                 let _ = webview.post_json(&message.to_string());
             }
-            let layout = plugin.screen_layout.load(Ordering::Acquire);
+            let game = westplay_setup::game::Kind::of_bridge(plugin.game.load(Ordering::Acquire));
+            let current_profile = game.is_some() && game == receiver_game;
+            let truck = last_truck.unwrap_or_default();
+            let registration = (current_profile, truck.id);
+            if registered_truck != Some(registration) {
+                let registry = if current_profile {
+                    receiver_registry(&truck, &receivers, &bundled)
+                } else {
+                    westplay_shared::receiver::Registry::new(Default::default(), false)
+                };
+                host.receivers.write(&registry);
+                registered_truck = Some(registration);
+            }
+            let mut layout = plugin.screen_layout.load(Ordering::Acquire);
+            // Reject a stale vehicle layout while the declaration takes effect.
+            // A fitted tablet remains valid when it is the only available screen.
+            let id = truck.id.as_str();
+            if current_profile && receivers.contains_key(id.strip_prefix("vehicle.").unwrap_or(id))
+                && !matches!(layout_name(layout), Some("adaptive" | "tablet"))
+            {
+                layout = 0;
+            }
             if last_layout != Some(layout) {
                 last_layout = Some(layout);
                 // The page in the shape the game shows it in on this screen (none drawn yet: as it was), before
                 // the page hears of the screen and lays itself out for it.
                 place_page(layout, last_truck.as_ref(), &mut page_place, &stage, &webview, &mut pointer);
-                let _ = webview.post_json(&screen_message(layout));
+                let _ = webview.post_json(&screen_message(layout, &bundled));
+            }
+            // Let the page see this tick's vehicle and screen before its power edge.
+            // A game that closed leaves its last telemetry behind: do not power on a reloaded page.
+            if game_running
+                && let Some(telemetry) = plugin.telemetry.read()
+                && (!telemetry.electric_enabled || current_profile)
+                && last_telemetry != Some(telemetry)
+            {
+                last_telemetry = Some(telemetry);
+                let message = serde_json::json!({ "type": "telemetry", "data": telemetry });
+                let _ = webview.post_json(&message.to_string());
             }
         }
 
@@ -3609,8 +3654,8 @@ fn nearby_message(nearby: Option<&westplay_shared::Nearby>) -> String {
 }
 
 /// `{"type":"cursor","host":…}`: whether the host draws the screen's cursor (`cursor`), or the page draws its own.
-fn cursor_message(host: bool) -> String {
-    serde_json::json!({ "type": "cursor", "host": host }).to_string()
+fn cursor_message(host: bool, point: Option<(f32, f32, bool)>) -> String {
+    serde_json::json!({ "type": "cursor", "host": host, "point": point }).to_string()
 }
 
 /// `{"type":"truckersmp","on":…,"game":"ets2"}`: whether the game runs under TruckersMP (the page shows its other
@@ -3901,14 +3946,12 @@ fn start_spotify<'a>(
 }
 
 fn build_pipeline(
-    config: &Config,
     stage: &Stage,
     bridge: &Arc<BridgeMapping>,
     luid: Option<LUID>,
     generation: u32,
 ) -> Result<Pipeline, Error> {
     let gpu = Gpu::new(luid)?;
-    // The frame is the cabin page's rows and the cluster page's: the stage is two pages tall.
     let shared = Arc::new(SharedFrame::new(
         &gpu,
         westplay_shared::SCREEN_WIDTH,
@@ -3943,14 +3986,14 @@ fn place_page(
     webview: &OffscreenWebView,
     pointer: &mut Pointer,
 ) {
-    let Some(index) = (layout as usize).checked_sub(1) else { return };
+    let Some(index) = westplay_shared::screen_index(layout) else { return };
     let place = westplay_shared::page_place(index, truck.map_or("", |truck| truck.id.as_str()));
     if place == *placed {
         return;
     }
     *placed = place;
-    let westplay_shared::PagePlace { left, top, width, rows, height } = place;
-    log!("the page laid out {width}x{height}, shown in the frame's {width}x{rows} from ({left}, {top})");
+    let westplay_shared::PagePlace { left, top, width, columns, rows, height } = place;
+    log!("the page laid out {width}x{height}, shown in the frame's {columns}x{rows} from ({left}, {top})");
     let _ = stage.set_page_place(place);
     let _ = webview.place(0.0, 0.0, width, height);
     pointer.set_size(width, height);
@@ -3958,9 +4001,83 @@ fn place_page(
 
 /// `{"type":"screen","layout":"scania-2025"}`: which kind of screen the game draws WestPlay on, from the
 /// bridge's `screen_layout` (`null` until a screen has been drawn).
-fn screen_message(layout: u32) -> String {
-    let id = (layout as usize).checked_sub(1).and_then(|index| screen_layouts().get(index)).map(|l| l.id);
-    serde_json::json!({ "type": "screen", "layout": id }).to_string()
+fn screen_message(layout: u32, bundled: &[([u32; 2], bool)]) -> String {
+    let id = match layout_name(layout) {
+        // Preserve this bundled display's appearance and lack of a map layer.
+        Some("gps-compat") => Some("tablet"),
+        id => id,
+    };
+    let mut message = serde_json::json!({ "type": "screen", "layout": id });
+    if let Some(receiver) = westplay_shared::screen_index(layout).and_then(westplay_shared::receiver::Receiver::from_index) {
+        let address = receiver.texture().into();
+        if bundled.contains(&(address, true)) {
+            message["tablet"] = true.into();
+        }
+    } else if layout_name(layout) == Some("gps-compat") {
+        // It only borrows the tablet's proportions. There is no OEM navigation underneath.
+        message["tablet"] = false.into();
+    }
+    message.to_string()
+}
+
+/// The plugin knows only the current vehicle's explicitly registered texture
+/// addresses. Artwork and handover remain in the browser process.
+fn receiver_registry(
+    truck: &TruckInfo,
+    profiles: &westplay_setup::profiles::GpsReceivers,
+    bundled: &[([u32; 2], bool)],
+) -> westplay_shared::receiver::Registry {
+    let id = truck.id.as_str();
+    let entry = profiles.get(id.strip_prefix("vehicle.").unwrap_or(id));
+    let mut registry = westplay_shared::receiver::Registry::new(truck.id, entry.is_some());
+    for &(address, tablet) in bundled {
+        if tablet {
+            registry.register_tablet(address);
+        } else {
+            registry.register(address);
+        }
+    }
+    if let Some(entry) = entry {
+        for &address in entry.controllers.iter().chain(&entry.mirrors) {
+            registry.register(address);
+        }
+    }
+    registry
+}
+
+/// Distinguish two vehicles with the same model locally. Neither the plate
+/// nor its country is part of the UI message. Empty SDK reports and changes
+/// to the driver's seat or fuel capacity do not identify a different vehicle.
+fn vehicle_changed(last: &mut Option<TruckInfo>, truck: TruckInfo) -> bool {
+    fn model(truck: &TruckInfo) -> &str {
+        let id = truck.id.as_str();
+        id.strip_prefix("vehicle.").unwrap_or(id)
+    }
+    if model(&truck).is_empty() {
+        return false;
+    }
+    let Some(previous) = last.as_ref() else {
+        *last = Some(truck);
+        return false;
+    };
+    if model(previous) != model(&truck) {
+        *last = Some(truck);
+        return true;
+    }
+    if truck.plate.as_str().is_empty() {
+        return false;
+    }
+    let different_country = !previous.plate_country.as_str().is_empty() && !truck.plate_country.as_str().is_empty()
+        && previous.plate_country != truck.plate_country;
+    let changed = !previous.plate.as_str().is_empty() && (previous.plate != truck.plate || different_country);
+    if changed || previous.plate.as_str().is_empty() || !truck.plate_country.as_str().is_empty() {
+        *last = Some(truck);
+    }
+    changed
+}
+
+fn layout_name(layout: u32) -> Option<&'static str> {
+    westplay_shared::screen_index(layout).and_then(westplay_shared::layout_id)
 }
 
 /// the settings the cabin page applies itself (its refresh rate is the rate it draws its map at,
@@ -4195,6 +4312,18 @@ fn player_messages_for(player: &Player) -> Vec<String> {
         serde_json::json!({ "type": "timeZones", "on": player.time_zones }).to_string(),
         serde_json::json!({ "type": "units", "mph": player.mph }).to_string(),
     ]
+}
+
+fn receivers_message(profiles: &westplay_setup::profiles::GpsReceivers) -> String {
+    use base64::Engine as _;
+    let receivers: std::collections::BTreeMap<_, _> = profiles.iter().map(|(id, entry)| {
+        let mut value = serde_json::json!({ "navigation": entry.navigation, "splash": entry.splash });
+        if let Some(png) = &entry.logo {
+            value["logo"] = base64::engine::general_purpose::STANDARD.encode(png).into();
+        }
+        (id, value)
+    }).collect();
+    serde_json::json!({ "type": "gpsReceivers", "receivers": receivers }).to_string()
 }
 
 /// The game's weather for the page:
@@ -4664,6 +4793,7 @@ mod tests {
             serde_json::json!({
                 "type": "settings",
                 "truckStrip": "auto",
+                "cluster": false,
                 "refreshRate": "60",
                 "wallpaper": null,
                 "iconSet": null,
@@ -4677,6 +4807,7 @@ mod tests {
             })
         );
         settings.screen.truck_strip = crate::settings::TruckStrip::Off;
+        settings.screen.cluster = true;
         settings.screen.refresh_rate = crate::settings::RefreshRate::Hz30;
         settings.sound.equalizer = crate::speakers::Equalizer { bass: -9, mid: 2, treble: 6 };
         settings.sound.spatial = false;
@@ -4685,6 +4816,7 @@ mod tests {
         settings.language = crate::settings::LanguageCode::new("de_de");
         let message: serde_json::Value = serde_json::from_str(&settings_message(&settings)).unwrap();
         assert_eq!(message["truckStrip"], "off");
+        assert_eq!(message["cluster"], true);
         // The screen's refresh rate, chosen in the cab's Settings › Display & Performance (60 Hz by default).
         assert_eq!(message["refreshRate"], "30");
         // And its performance mode, chosen there too (off by default).
@@ -4749,7 +4881,7 @@ mod tests {
                 r#"{"headquarters":"calais","owned":["calais","dover"],"type":"garages"}"#,
                 r#"{"hvt":true,"language":"tr_tr","type":"mapBlock"}"#,
                 r#"{"on":true,"type":"timeZones"}"#,
-                r#"{"mph":true,"type":"units"}"#
+                r#"{"mph":true,"type":"units"}"#,
             ]
         );
     }
@@ -4834,9 +4966,82 @@ mod tests {
     }
 
     #[test]
+    fn only_ui_capabilities_and_selected_artwork_go_to_the_page() {
+        let profiles = [("example.car".into(), westplay_setup::profiles::GpsReceiver {
+            controllers: vec![[1301, 750]],
+            mirrors: vec![],
+            navigation: true,
+            splash: "custom".into(),
+            logo: Some(b"abc".to_vec()),
+        })].into();
+        assert_eq!(
+            super::receivers_message(&profiles),
+            r#"{"receivers":{"example.car":{"logo":"YWJj","navigation":true,"splash":"custom"}},"type":"gpsReceivers"}"#
+        );
+    }
+
+    #[test]
+    fn screen_sessions_follow_real_vehicle_changes_only() {
+        use super::vehicle_changed;
+        use westplay_shared::{FixedStr, TruckInfo};
+        let truck = |id, plate, country| TruckInfo {
+            id: FixedStr::new(id),
+            plate: FixedStr::new(plate),
+            plate_country: FixedStr::new(country),
+            ..Default::default()
+        };
+        let mut last = None;
+        let first = truck("vehicle.test.car", "AB123", "de");
+        assert!(!vehicle_changed(&mut last, first));
+        assert!(!vehicle_changed(&mut last, TruckInfo { head: [1.0; 3], ..first }));
+        assert!(!vehicle_changed(&mut last, TruckInfo::default()));
+        assert!(!vehicle_changed(&mut last, truck("test.car", "", "")));
+        assert!(!vehicle_changed(&mut last, truck("test.car", "AB123", "")));
+        assert!(vehicle_changed(&mut last, truck("test.car", "AB123", "fr")));
+        assert!(vehicle_changed(&mut last, truck("test.car", "XX456", "fr")));
+        assert!(vehicle_changed(&mut last, truck("other.model", "", "")));
+        assert!(!vehicle_changed(&mut last, truck("other.model", "XX456", "fr")));
+        let json = serde_json::to_value(first).unwrap();
+        assert!(json.get("plate").is_none() && json.get("plateCountry").is_none());
+    }
+
+    #[test]
+    fn addresses_are_scoped_to_the_active_vehicle() {
+        use westplay_shared::{FixedStr, TruckInfo, receiver::Receiver};
+        let main = Receiver::new(3, 2, false).unwrap();
+        let mirror = Receiver::new(3, 2, true).unwrap();
+        let addon = Receiver::new(4, 5, true).unwrap();
+        let entry = westplay_setup::profiles::GpsReceiver {
+            controllers: vec![main.texture().into()],
+            mirrors: vec![mirror.texture().into()],
+            navigation: false,
+            splash: "skip".into(),
+            logo: None,
+        };
+        let profiles = [("example.car".into(), entry)].into();
+        for id in ["vehicle.example.car", "example.car", "vehicle.other"] {
+            let truck = TruckInfo { id: FixedStr::new(id), ..Default::default() };
+            let registry = super::receiver_registry(&truck, &profiles, &[(addon.texture().into(), true)]);
+            assert!(registry.applies_to(id));
+            assert!(registry.contains(addon));
+            assert!(registry.is_tablet(addon));
+            assert!(!registry.is_tablet(mirror));
+            assert_eq!(registry.managed(), id != "vehicle.other");
+            assert_eq!(registry.contains(main), registry.managed());
+            assert_eq!(registry.contains(mirror), registry.managed());
+        }
+    }
+
+    #[test]
     fn screen_message_names_the_layout() {
-        assert_eq!(screen_message(0), r#"{"layout":null,"type":"screen"}"#);
-        assert_eq!(screen_message(1), r#"{"layout":"generic","type":"screen"}"#);
-        assert_eq!(screen_message(999), r#"{"layout":null,"type":"screen"}"#);
+        assert_eq!(screen_message(0, &[]), r#"{"layout":null,"type":"screen"}"#);
+        assert_eq!(screen_message(1, &[]), r#"{"layout":"generic","type":"screen"}"#);
+        assert_eq!(screen_message(999, &[]), r#"{"layout":null,"type":"screen"}"#);
+        for mirror in [false, true] {
+            let (w, h) = westplay_shared::receiver::Receiver::new(1, 2, mirror).unwrap().texture();
+            let layout = westplay_shared::screen_code(westplay_shared::screen_layout_for_texture(w, h).unwrap());
+            assert_eq!(screen_message(layout, &[]), r#"{"layout":"adaptive","type":"screen"}"#);
+            assert_eq!(screen_message(layout, &[([w, h], true)]), r#"{"layout":"adaptive","tablet":true,"type":"screen"}"#);
+        }
     }
 }

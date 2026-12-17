@@ -182,7 +182,6 @@ impl Pointer {
             wheel: block.wheel.swap(0, Ordering::AcqRel),
             buttons,
         };
-        let buttons = self.buttons;
         let events = self.step(input, Instant::now());
         self.dispatch_events(events, webview, web);
         // Right Ctrl changes the web app's zoom instead of its scroll position.
@@ -196,7 +195,6 @@ impl Pointer {
             x: self.x,
             y: self.y,
             pressed: self.buttons & PointerBlock::LEFT != 0,
-            used: input.dx != 0 || input.dy != 0 || input.wheel != 0 || self.buttons != buttons,
             zoom,
         }
     }

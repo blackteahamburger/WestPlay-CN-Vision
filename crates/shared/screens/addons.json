@@ -1,0 +1,77 @@
+{
+  "ob-gps": {
+    "slot": 8,
+    "pageHeight": 744,
+    "scripts": [
+      "ui/dashboard/gps.dlc_toys.sii"
+    ],
+    "bus": true,
+    "models": {
+      "setra516hd": {
+        "glass": {
+          "left": 0.0214,
+          "right": 0.9786,
+          "top": 0.0214,
+          "bottom": 0.9786,
+          "widthCm": 20.12,
+          "heightCm": 12.21
+        },
+        "profile": {
+          "name": "Setra S 516 HD/2",
+          "oemStrip": null,
+          "scale": 1
+        }
+      },
+      "t16shd": {
+        "glass": {
+          "left": 0.0214,
+          "right": 0.9786,
+          "top": 0.0214,
+          "bottom": 0.9786,
+          "widthCm": 20.12,
+          "heightCm": 12.21
+        },
+        "profile": {
+          "name": "Mercedes-Benz Travego 16 SHD",
+          "oemStrip": null,
+          "scale": 1
+        }
+      },
+      "setradt531": {
+        "glass": {
+          "left": 0.0123,
+          "right": 0.9877,
+          "top": 0.0123,
+          "bottom": 0.9877,
+          "widthCm": 17.55,
+          "heightCm": 10.8
+        },
+        "profile": {
+          "name": "Setra S 531 DT",
+          "oemStrip": null,
+          "scale": 1
+        }
+      },
+      "manlions": {
+        "glass": {
+          "left": 0.0047,
+          "right": 0.9965,
+          "top": 0.0047,
+          "bottom": 0.9964,
+          "widthCm": 13.14,
+          "heightCm": 7.32
+        },
+        "profile": {
+          "name": "MAN Lion's Coach",
+          "oemStrip": null,
+          "scale": 1
+        }
+      }
+    }
+  },
+  "gps-compat": {
+    "slot": 21,
+    "pageHeight": 898,
+    "scripts": []
+  }
+}

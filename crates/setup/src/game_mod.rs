@@ -5,8 +5,8 @@
 //!
 //! And the cab's mark in the dashboard scripts of the trucks the tablet goes in (`cab_mark`).
 //!
-//! Each layout's texture is SCREEN_WIDTH x (SCREEN_HEIGHT + the layout's index), so the plugin knows from its
-//! size which kind of screen the game draws. It starts fully transparent: until the plugin fills it, or with
+//! A layout's texture dimensions come from its stable slot in the shared screen registry. The plugin uses its
+//! size to identify which kind of screen the game draws. It starts fully transparent: until the plugin fills it, or with
 //! WestPlay off, the game's own screen shows through. A layout whose script the game doesn't have (a DLC the
 //! player doesn't own) is left out.
 //!
@@ -33,6 +33,12 @@ use westplay_shared::{
 use crate::cab_mark;
 use crate::game::Kind;
 
+mod phones;
+mod rules;
+
+pub use phones::phone_screens_current;
+use rules::{InteriorGroup, ScreenCopy, ScreenSize, single_script};
+
 /// The mod's file for the game `kind`, in WestPlay's own folder (`places::westplay_documents`): each game's own
 /// (`westplay_shared::mod_file`).
 pub fn file_name(kind: Kind) -> &'static str {
@@ -57,15 +63,12 @@ const FRONT_MIRROR_MATERIAL: &str = "front_mirror";
 /// WestPlay's screen on the truck's front mirror page ([`front_mirror_page`]): its own unit, as the "screen on" group's
 /// is the game's (its name as short as that one's: the game refuses long unit names, 2026-11-16).
 const MIRROR_SCREEN: &str = "_nameless.westplay.mirror";
+
 /// The draw order of WestPlay's tablet picture in YTHQ Tablet's scripts ([`TABLET_OVERLAY`]): under the truck screen's
 /// ([`SCREEN_LAYER`]), both over YTHQ's own elements (theirs use layers 0 to 16). The plugin draws frames into only
 /// one of the two, the app's "WestPlay on" setting deciding, and keeps the other's texture transparent: the one shines
 /// through the other, whichever it is.
 const TABLET_LAYER: u32 = SCREEN_LAYER - 1;
-/// WestPlay's tablet picture in YTHQ Tablet's scripts: the `tablet` layout's texture, as the truck screen's picture is
-/// the layout's of the screen it takes over. Its unit name is as long as the screen's (`_nameless.westplay.screen`,
-/// which the game takes; the bridge's first, 27 characters long, was refused as malformed, 2026-11-16).
-const TABLET_OVERLAY: &str = "_nameless.westplay.tablet";
 
 /// The part of a YTHQ Tablet screen script's window its tablets' models show: the middle of it. Each of its models'
 /// screen face (its third piece) covers that band of whatever texture its material samples (`u` 0.0001..0.9999, `v`
@@ -74,36 +77,17 @@ const TABLET_OVERLAY: &str = "_nameless.westplay.tablet";
 /// middle, so the same whichever way the game's rows run.
 const YTHQ_TABLET_SHOWN: ShownPart = ShownPart { left: 0.0, right: 1.0, top: 0.1922, bottom: 0.8078 };
 
-/// A screen of WestPlay's own making, for interiors the game gives the same screen script as others: the Smart
-/// Dash Advanced (12.9") includes the same screens file as the 10.1" (`computers_2025.sui`, naming one GPS
-/// script), so the mod couldn't tell them apart, and the larger screen got the smaller one's sizing. The
-/// layout's script (its one, in `screen_layouts.txt`) is a copy of `source`, patched as the others are; its
-/// interiors' definitions (the files in `interiors` whose name has `marker`), copies of the player's own with
-/// their one `@include` of `screens` changed, include `own_screens` beside them: a copy of that screens file
-/// whose `gps_path` names the copy. Built whole or not at all: if anything isn't as read (a game update), the
-/// layout is left out, and those interiors keep the screen they share.
-struct OwnScreen {
-    layout: &'static str,
-    source: &'static str,
-    screens: &'static str,
-    own_screens: &'static str,
-    interiors: &'static [&'static str],
-    marker: &'static str,
-}
-
-const OWN_SCREENS: &[OwnScreen] = &[OwnScreen {
-    layout: "scania-2025-advanced",
-    source: "ui/dashboard/scania_2025_gps.sii",
-    screens: "computers_2025.sui",
-    own_screens: "westplay_computers_2025_advanced.sui",
-    interiors: &["def/vehicle/truck/scania.s_2016/interior", "def/vehicle/truck/scania.r_2016/interior"],
-    marker: "smartdash_advanced",
-}];
+/// Unit name shared by portable overlays and the Workshop adapter.
+const TABLET_OVERLAY: &str = "_nameless.westplay.tablet";
+/// The bundled ETS2 GPS template used to share the accessory's image. Its
+/// independent texture lets the vehicle screen and tablet take turns controlling.
+const GPS_COMPAT: &str = "gps-compat";
 
 /// The part of a GPS script's screen its display shows, where the display shows only part of it: fractions of
 /// the "screen on" group's width from the left and of its height from the top. WestPlay's image goes on that
 /// part alone, so none of it is cut off and it isn't drawn out of shape.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ShownPart {
     pub left: f64,
     pub right: f64,
@@ -111,93 +95,66 @@ pub struct ShownPart {
     pub bottom: f64,
 }
 
-/// The parts shown, by layout. The stock GPS screen (`ui/gps.sii`, a 256 x 256 square) is WestPlay's only in
-/// the Scania S and R's 7" display, which shows the square's full width (0.5%-99.5%) and rows 12.2%-73.5%
-/// from its top: 254 x 157 of it, 1.615:1, as the interior's model maps its screen piece
-/// (`scania_2016/interior/model.pmg`, piece 80, `gps.tobj`: PLAN.md section C). Stretched over the whole
-/// square, the frame lost its bottom and top and was drawn 1.3 times too tall (owner 2026-10-21). The trucks' own
-/// screens' displays each leave a thin edge of theirs out (their models' `gps.tobj` pieces, 2026-11-03; each
-/// script's "screen on" group its whole window): the DAF 2021's and the Iveco S-Way's 0.25% of its width each
-/// side, the Renault T 2024's 0.5% of every side, the Volvo FH's (2021 and 2024) 0.54% and 0.55%; the frame's
-/// margin and round corners were cut by up to 7 pixels there. (The Smart Dash Advanced's 0.1% is under a pixel; the
-/// Smart Dash's display shows all of its.) Each page is laid out in its part's shape (westplay_shared `page_height`).
-const SHOWN_PARTS: &[(&str, ShownPart)] = &[
-    ("generic", ShownPart { left: 0.005, right: 0.995, top: 0.122, bottom: 0.735 }),
-    ("daf-2021", ShownPart { left: 0.0025, right: 0.9975, top: 0.0, bottom: 1.0 }),
-    ("iveco-sway", ShownPart { left: 0.0025, right: 0.9975, top: 0.0, bottom: 1.0 }),
-    ("renault-t-2024", ShownPart { left: 0.005, right: 0.995, top: 0.005, bottom: 0.995 }),
-    ("volvo-fh", ShownPart { left: 0.0054, right: 0.9946, top: 0.0055, bottom: 0.9945 }),
-    // The Volvo 9700 DD's centre display leaves 0.32% of the surface out on each edge (interior `gps.tobj`).
-    ("volvo-9700-dd", ShownPart { left: 0.0032, right: 0.9968, top: 0.0032, bottom: 0.9968 }),
-    // The MAN TGX 2020's panel is 1440 x 540, but only its left 956 is the display: the lion badge and the
-    // front blind-spot mirror's screen sit on the rest (`man_tgx_2020_gps.sii`'s map and its 956-wide
-    // background, the badge's and the mirror's own groups to their right). Over the whole panel the picture
-    // was stretched 1.5 times wide and the badge was under it (owner 2026-11-28: "画面被拉伸了，本来应该是靠左
-    // 显示给右侧狮子标和前电子补盲镜留出空间").
-    ("man-tgx-2020", ShownPart { left: 0.0, right: 956.0 / 1440.0, top: 0.0, bottom: 1.0 }),
-];
-
-/// A screen of the game's own whose script is a bare window (no "screen on" group): WestPlay's image goes on the part
-/// of the window the screen's glass shows (`shown`). The script is the game's, patched as the GPS screens' are, and
-/// WestPlay shows on it only in its trucks (`westplay_shared::screen_supported`); a player without it (the DLC it's
-/// from) gets a window of WestPlay's at its path. Nothing of the mod whose part shows it is changed.
-struct WindowScreen {
-    layout: &'static str,
-    shown: ShownPart,
+fn apply_sizes(game: &GameFiles, files: &mut Vec<(String, Vec<u8>)>, built: &mut Built) {
+    for group in rules::interiors() {
+        match sized_interiors(game, group) {
+            Ok(interiors) => files.extend(interiors),
+            Err(problem) => {
+                built.not_sharp.get_or_insert(problem);
+            }
+        }
+    }
+    for rule in rules::screens() {
+        match sized_screens_file(game, rule) {
+            Ok(Some(bytes)) => files.push((rule.path.to_owned(), bytes)),
+            Ok(None) => {}
+            Err(problem) => {
+                built.not_sharp.get_or_insert(problem);
+            }
+        }
+    }
+    let (sized, why) = patched_sizes(game, &built.patched);
+    files.extend(sized);
+    if let Some(why) = why {
+        built.not_sharp.get_or_insert(why);
+    }
 }
 
-/// The game's toy GPS (Cabin Accessories: `gps.dlc_toys.sii`, a 300 x 168 window), the screen of Oyuncuyusbis' coaches'
-/// Gps parts, drawn at the parts' own 512 x 256: WestPlay on them rather than on the buses' own screens (owner
-/// 2026-10-26, the Setra S 516 HD/2's tablet: "way better"; "we should not change anything of the bus mod, just detect
-/// that screen"; 2026-11-16: "all four busses"). Each part's glass shows its own part of the window
-/// (`westplay_shared::glass`): the image covers the window whole, and the page goes on each bus's glass
-/// (`westplay_shared::page_place`).
-const WINDOW_SCREENS: &[WindowScreen] =
-    &[WindowScreen { layout: "ob-gps", shown: ShownPart { left: 0.0, right: 1.0, top: 0.0, bottom: 1.0 } }];
+/// Also used when checking whether a newly installed DLC requires a rebuild.
+/// Report an unexpected file even if its GPS script has not been installed yet.
+fn patched_sizes(game: &GameFiles, patched: &[&str]) -> (Vec<(String, Vec<u8>)>, Option<String>) {
+    let (mut files, mut why) = (Vec::new(), None);
+    for rule in rules::patched_screens() {
+        match sized_screens_file(game, rule) {
+            Ok(Some(bytes)) if patched.contains(&rule.layout) => files.push((rule.path.to_owned(), bytes)),
+            Ok(_) => {}
+            Err(problem) => {
+                why.get_or_insert(problem);
+            }
+        }
+    }
+    (files, why)
+}
 
-/// The 7" Scania's screen drawn sharp. The interiors naming no GPS screen of their own (all but the Smart
-/// Dash's) get the stock one at the game's default size: a 256 x 256 target (the 7" model's `gps.tobj` piece
-/// was drawn with one: PLAN.md section C), into which WestPlay's 1280 x 720 frame was shrunk five times over,
-/// and of which only 254 x 157 pixels show (owner 2026-10-21: "wtf is this resolution"). At 1024 x 1024
-/// (square still, so the display shows the same part of it), about 1016 x 628 show, near the frame's own size.
-/// Set as the Smart Dash's screens file sets its own (`gps_drawable_size`).
-const SHARP_INTERIORS: &[&str] =
-    &["def/vehicle/truck/scania.s_2016/interior", "def/vehicle/truck/scania.r_2016/interior"];
-/// The interiors with a screen of their own, left as they are.
-const SHARP_SKIP: &str = "smartdash";
-/// Screens files that set the 7" screen's size themselves (`gps_drawable_size: (256, 256)` beside the stock
-/// `gps_path`), included by every interior of their truck: the Scania S BEV's (the S's 7" display, its own
-/// interiors: owner 2026-10-26). Each made [`SHARP_SIZE`] on its own (`sharp_screens_file`), apart from the S
-/// and R's, so neither stops the other.
-const SHARP_SCREENS: &[&str] = &["def/vehicle/truck/scania.s_2024e/interior/computers.sui"];
-const SHARP_SIZE: &str = "gps_drawable_size: (1024, 1024)";
-/// The Coaches DLC's screens files (every interior of their bus includes its own), each naming its bus's script
-/// (the layouts `scania-touring`, `man-lions-24`) at 512 x 256: a 1280-wide frame halved and more, on displays the
-/// size of the Volvo FH's. Made [`BUS_SIZE`], the Volvo FH's own (the same 2:1, so the displays show the same of
-/// it), on their own, apart from each other (`sized_screens_file`).
-const BUS_SCREENS: &[(&str, &str)] = &[
-    ("def/vehicle/bus/scania.touring_23/interior/computers.sui", "ui/dashboard/scania_touring_23_gps.sii"),
-    ("def/vehicle/bus/man.lions_24/interior/computers.sui", "ui/dashboard/man_lions_24_gps.sii"),
-];
-const BUS_SIZE: &str = "gps_drawable_size: (1024, 512)";
-/// The stock GPS screen's script.
-const STOCK_GPS: &str = "ui/gps.sii";
+fn size_line(indent: &str, (width, height): (u32, u32)) -> String {
+    format!("{indent}gps_drawable_size: ({width}, {height})")
+}
 
-/// The 7" interiors' definitions, each the player's own with [`SHARP_SIZE`] added after its `dashboard_path`.
-/// Whole or not at all: an interior not as read (naming a GPS screen or its size already: a game update)
-/// leaves them all at the game's size.
-fn sharp_screen_files(game: &GameFiles) -> Result<Vec<(String, Vec<u8>)>, String> {
+/// Insert the size after the dashboard path only if every interior in the group still
+/// uses the expected GPS and leaves the size implicit.
+fn sized_interiors(game: &GameFiles, group: &InteriorGroup<'_>) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let script = single_script(group.layout)?;
     let mut files = Vec::new();
-    for dir in SHARP_INTERIORS {
+    for dir in &group.directories {
         let names = game.list(dir).map_err(|error| error.to_string())?;
-        for name in names.iter().filter(|name| name.ends_with(".sii") && !name.contains(SHARP_SKIP)) {
+        for name in names.iter().filter(|name| name.ends_with(".sii") && !name.contains(group.skip)) {
             let path = format!("{dir}/{name}");
             let bytes = game.read(&path).map_err(|error| error.to_string())?.ok_or(format!("no {path}"))?;
             let text = String::from_utf8(bytes).map_err(|_| format!("{path}: not UTF-8 text"))?;
             // The stock screen, named or not (the exclusive interiors, brown, wood and V8, name it).
             let other_screen = text.lines().any(|line| {
                 let line = line.trim_start();
-                line.starts_with("gps_path") && !line.contains(&format!("\"/{STOCK_GPS}\""))
+                line.starts_with("gps_path") && !line.contains(&format!("\"/{script}\""))
             });
             if other_screen || text.contains("gps_drawable_size") {
                 return Err(format!("{path}: names a GPS screen of its own, or its size"));
@@ -210,25 +167,21 @@ fn sharp_screen_files(game: &GameFiles) -> Result<Vec<(String, Vec<u8>)>, String
                 return Err(format!("{path}: {} dashboard_path lines, not one", found.len()));
             };
             let indent = lines[at][..lines[at].len() - lines[at].trim_start().len()].to_owned();
-            lines.insert(at + 1, format!("{indent}{SHARP_SIZE}"));
+            lines.insert(at + 1, size_line(&indent, group.size));
             files.push((path, lines.join(newline).into_bytes()));
         }
     }
     if files.is_empty() {
-        return Err("no 7\" interiors".into());
+        return Err(group.missing.to_string());
     }
     Ok(files)
-}
-
-/// A screens file of [`SHARP_SCREENS`] with its one stock-screen size made [`SHARP_SIZE`] ([`sized_screens_file`]).
-fn sharp_screens_file(game: &GameFiles, path: &str) -> Result<Option<Vec<u8>>, String> {
-    sized_screens_file(game, path, STOCK_GPS, SHARP_SIZE)
 }
 
 /// The screens file at `path` with its one GPS screen's size made `size` (a `gps_drawable_size` line); `None` if
 /// the game hasn't it (its DLC not owned). Not as read (a screen named other than `script`, or no size or two): an
 /// error, the file left as the game has it.
-fn sized_screens_file(game: &GameFiles, path: &str, script: &str, size: &str) -> Result<Option<Vec<u8>>, String> {
+fn sized_screens_file(game: &GameFiles, rule: &ScreenSize<'_>) -> Result<Option<Vec<u8>>, String> {
+    let (path, script, size) = (rule.path, single_script(rule.layout)?, rule.size);
     let Some(bytes) = game.read(path).map_err(|error| error.to_string())? else { return Ok(None) };
     let text = String::from_utf8(bytes).map_err(|_| format!("{path}: not UTF-8 text"))?;
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
@@ -248,7 +201,7 @@ fn sized_screens_file(game: &GameFiles, path: &str, script: &str, size: &str) ->
         return Err(format!("{path}: names another GPS screen than {script}"));
     }
     let indent = lines[*size_at][..lines[*size_at].len() - lines[*size_at].trim_start().len()].to_owned();
-    lines[*size_at] = format!("{indent}{size}");
+    lines[*size_at] = size_line(&indent, size);
     Ok(Some(lines.join(newline).into_bytes()))
 }
 
@@ -256,16 +209,17 @@ fn sized_screens_file(game: &GameFiles, path: &str, script: &str, size: &str) ->
 /// script's copy, and per interiors' folder the screens file's copy and the interiors' definitions.
 fn own_screen_files(
     game: &GameFiles,
-    own: &OwnScreen,
-    script: &str,
+    own: &ScreenCopy<'_>,
     texture: &str,
     rows: u32,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let script = single_script(own.layout)?;
+    let source = single_script(own.source_layout)?;
     let read = |path: &str| -> Result<String, String> {
         let bytes = game.read(path).map_err(|error| error.to_string())?.ok_or(format!("no {path}"))?;
         String::from_utf8(bytes).map_err(|_| format!("{path}: not UTF-8 text"))
     };
-    let mut files = vec![(script.to_owned(), patch_gps_script(&read(own.source)?, texture, None, rows)?.into_bytes())];
+    let mut files = vec![(script.to_owned(), patch_gps_script(&read(source)?, texture, None, rows)?.into_bytes())];
     let replace_once = |text: &str, from: &str, to: &str, path: &str| -> Result<String, String> {
         match text.matches(from).count() {
             1 => Ok(text.replacen(from, to, 1)),
@@ -277,14 +231,10 @@ fn own_screen_files(
     // the game's own replaced by it in the screens file (a mod's copy of the game's path, as YTHQ GPS's, is mounted
     // after WestPlay's and would be the one drawn: owner 2026-11-28, "仪表盘没生效").
     let mut dashboards: Vec<(String, String)> = Vec::new();
-    for dir in own.interiors {
+    for dir in &own.interiors {
         let screens_path = format!("{dir}/{}", own.screens);
-        let mut screens = replace_once(
-            &read(&screens_path)?,
-            &format!("\"/{}\"", own.source),
-            &format!("\"/{script}\""),
-            &screens_path,
-        )?;
+        let mut screens =
+            replace_once(&read(&screens_path)?, &format!("\"/{source}\""), &format!("\"/{script}\""), &screens_path)?;
         let dashboard = screens
             .lines()
             .find(|line| line.trim_start().starts_with("dashboard_path"))
@@ -319,8 +269,7 @@ fn own_screen_files(
                     let template = format!("ui/template/dashboard_text.{}.sii", named(&dashboard));
                     let (script, template_text) = match game.read(&template) {
                         Ok(Some(bytes)) => {
-                            let text =
-                                String::from_utf8(bytes).map_err(|_| format!("{template}: not UTF-8 text"))?;
+                            let text = String::from_utf8(bytes).map_err(|_| format!("{template}: not UTF-8 text"))?;
                             // Short: the game refuses unit names over 31 characters ("in wrong format"), and a
                             // look is `txt.<prefix>.<name>`. Hashed, so two layouts never share one.
                             let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -346,8 +295,7 @@ fn own_screen_files(
                 }
             }
             if dashboards.iter().any(|(path, from)| *path == ours && *from == dashboard) {
-                screens =
-                    replace_once(&screens, &format!("\"/{dashboard}\""), &format!("\"/{ours}\""), &screens_path)?;
+                screens = replace_once(&screens, &format!("\"/{dashboard}\""), &format!("\"/{ours}\""), &screens_path)?;
             }
         }
         files.push((format!("{dir}/{}", own.own_screens), screens.into_bytes()));
@@ -384,38 +332,22 @@ fn text_look_prefixes(template: &str) -> Vec<String> {
     prefixes
 }
 
-/// What a build made: the layouts patched, and those whose scripts the game doesn't have; why the 7" Scania
-/// screen stays at the game's size, if it does (its interiors not as read: `sharp_screen_files`); how many
-/// dashboard scripts have the cab's mark; and which of YTHQ Tablet's own screen scripts are in it, patched for the
-/// factory screens they take the game's place on ([`ythq_screens`]).
+/// The layouts generated, optional changes skipped, and diagnostics for the bundled adapters.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Built {
     pub patched: Vec<&'static str>,
     pub missing: Vec<&'static str>,
     pub not_sharp: Option<String>,
     pub cab_marks: usize,
-    /// YTHQ Tablet's screen scripts the mod carries, patched: its `gps_path` the trucks' factory screens would load
-    /// with YTHQ Tablet installed (none if it isn't).
+    /// Factory scripts patched by the YTHQ Tablet adapter.
     pub ythq: Vec<&'static str>,
-    /// The tablet-only copies of YTHQ Tablet's screen scripts the mod carries ([`YTHQ_TABLET_DIR`]): WestPlay's tablet
-    /// picture on them, which its tablets draw ([`ythq_accessories`] have their `ui_path`s). European Truck Simulator
-    /// 2's alone: American Truck Simulator's one screen script carries both pictures itself, which its tablets draw as
-    /// its trucks' screens do (none).
+    /// Tablet-only script copies, definitions redirected to them, and isolated screen materials.
     pub ythq_tablets: Vec<String>,
-    /// YTHQ Tablet's tablets' definitions the mod carries, their `ui_path`s the copies'. European Truck Simulator 2's
-    /// alone: American Truck Simulator's tablets keep its own (none), their `ui_path`s the script the mod patches at
-    /// its own path.
     pub ythq_accessories: Vec<String>,
-    /// YTHQ Tablet's tablets' models' screen materials the mod carries copies of: its automat materials their screens
-    /// sample. European Truck Simulator 2's pointed at its tablets' own UI texture ([`YTHQ_TABLET_UI`], which the
-    /// tablets' scripts' copies draw into); American Truck Simulator's kept as YTHQ has them (the trucks' own screens'
-    /// texture, [`YTHQ_FACTORY_UI`]) but carried at paths of the mod's own: its YTHQ Tablet's screen materials are the
-    /// Ford cars' too (`ats-ythq-ford`: their screens sample WestPlay's tablet texture there).
     pub ythq_tablet_materials: Vec<String>,
-    /// Why some of YTHQ Tablet's screen scripts aren't in the mod, if any aren't: a version without one, or one laid
-    /// out otherwise than [`patch_gps_script`] expects. None if YTHQ Tablet isn't installed, or all are in.
+    /// Problems reading or adapting any part of an installed YTHQ Tablet package.
     pub ythq_problem: Option<String>,
-    /// The trucks' and buses' interior screens files YTHQ Tablet's own are put back to the game's over ([`ythq_stock_interiors`]).
+    /// Original interior screen files restored over the Workshop package's definitions.
     pub ythq_stock: usize,
 }
 
@@ -439,12 +371,18 @@ impl std::fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
+/// Files whose contents are also checked on upgrade, in addition to the base game scripts.
+fn check_contents(path: &str, bytes: &[u8]) -> bool {
+    path.starts_with("material/ui/westplay/flex_")
+        || (ui_script(path) && std::str::from_utf8(bytes).is_ok_and(|s| s.contains(TABLET_OVERLAY)))
+}
+
 /// The add-ons WestPlay brings on the vehicles a patch of its own makes WestPlay's: YTHQ's tablet trucks in both
 /// games, the Ford F-150 and Bronco's centre screens in American Truck Simulator, and the YTHQ tablets of the
 /// workshop's Ford Mustang '67 and Ford Victoria '06 cars (whose models' screen faces showed WestPlay's frame
 /// cut and upside down, their UVs sampling YTHQ's old dashboard texture's middle band: `ats-ythq-ford`), kept
 /// byte for byte as their makers built them (owner 2026-11-16; the cars 2026-11-17), save American Truck
-/// Simulator's YTHQ tablet models, left out (YTHQ's own show its tablets' UI: [`ythq_screen_files`]).
+/// Simulator's YTHQ tablet models, left out (YTHQ's own show its tablets' UI: `ythq_screen_files`).
 const ADDONS: &[u8] = include_bytes!("../assets/patches.zip");
 
 /// `script` with the add-ons' opaque backdrop made clear: the Fords' centre screens carry a black fill at layer 100
@@ -579,7 +517,6 @@ fn lift_parking(script: &str) -> String {
 /// bytes hashed (owner 2026-11-16: the plate's patches of YTHQ's and the Fords' screens, added to the mod as they
 /// are).
 pub fn addons_digest() -> u64 {
-    use std::hash::{Hash, Hasher};
     // Bumped whenever the code turns the add-ons into files (a script made clear, a path changed): a mod built with
     // the older turn of them is made again. 14: American Truck Simulator's YTHQ Tablet keeps its own tablets'
     // definitions (`ui_path`, `ui_drawable_texture_path`: the script the mod patches in place, the trucks' own screens'
@@ -608,27 +545,150 @@ pub fn addons_digest() -> u64 {
     // 16: a dashboard's copy carries its text template (`ui/template/dashboard_text.<name>.sii`, its looks named
     // apart and short): a mod built before it had every `look_template` in the copy dangling, the game failing to
     // load the script and crashing while it loaded (owner 2026-12-04, "一用 westplay 游戏加载就闪退").
-    const FORMAT: u64 = 16;
+    // 21: bundled GPS overlays use only the adaptive materials generated from their own glass.
+    // 22: ETS2's bundled ui/gps.sii uses a separate fixed texture from the tablet.
+    const FORMAT: u64 = 22;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     ADDONS.hash(&mut hasher);
     FORMAT.hash(&mut hasher);
+    // Invalidate generated files when DDS slots, script bindings or setup rules
+    // change. Presentation-only changes do not require a new game mod.
+    SCREEN_WIDTH.hash(&mut hasher);
+    SCREEN_HEIGHT.hash(&mut hasher);
+    for layout in westplay_shared::screen_layouts() {
+        (layout.id, layout.slot, layout.gps_scripts).hash(&mut hasher);
+    }
+    for line in rules::SOURCE.lines() {
+        line.hash(&mut hasher);
+    }
     hasher.finish()
 }
 
-/// The add-ons of `kind`'s game ([ADDONS]), by their paths in it: their own `manifest.sii`, `description.txt` and
-/// `readme.txt` left out (the mod's manifest is WestPlay's).
-fn addons(kind: crate::game::Kind) -> Vec<(String, Vec<u8>)> {
+/// The overlay rectangle, in the coordinate system of the GPS script. The outer
+/// window can be square even when the device only shows a narrow strip of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DisplayRect {
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+}
+
+impl DisplayRect {
+    fn read(lines: &[&str], block: &Block) -> Option<Self> {
+        let coord = |key| field(lines, block, key)?.parse::<i32>().ok();
+        Some(Self {
+            left: coord("coords_l")?,
+            right: coord("coords_r")?,
+            top: coord("coords_t")?,
+            bottom: coord("coords_b")?,
+        })
+    }
+
+    fn receiver(self) -> Option<westplay_shared::receiver::Receiver> {
+        let width = u32::try_from(self.right.checked_sub(self.left)?).ok()?;
+        let height = u32::try_from(self.top.checked_sub(self.bottom)?).ok()?;
+        westplay_shared::receiver::Receiver::new(width, height, true)
+    }
+}
+
+fn ui_script(path: &str) -> bool {
+    path.starts_with("ui/") && (path.ends_with(".sii") || path.ends_with(".sui"))
+}
+
+/// Only unscaled portable GPS overlays expose a glass rectangle. A bare shared
+/// texture has no map behind it and can be sampled with arbitrary model UVs.
+/// Leave it, explicitly cropped overlays and unrelated scripts alone.
+fn fit_portable_script(bytes: &[u8]) -> Option<(Vec<u8>, (u32, u32))> {
+    const SOURCE: &str = "src=/material/ui/westplay/screen_tablet.mat";
+    let text = std::str::from_utf8(bytes).ok()?;
+    if !text.contains(SOURCE) || !text.contains("bare_map.mat") {
+        return None;
+    }
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
+    let overlay = blocks(&lines).into_iter().find(|b| b.name == TABLET_OVERLAY && b.kind == "ui::text")?;
+    let label = field(&lines, &overlay, "text")?;
+    let tag = label.split_once("<img ")?.1.split_once('>')?.0;
+    let attrs: Vec<_> = tag.split_whitespace().collect();
+    if attrs.len() != 3 || ![SOURCE, "xscale=stretch", "yscale=stretch"].iter().all(|a| attrs.contains(a)) {
+        return None;
+    }
+    let (width, height) = DisplayRect::read(&lines, &overlay)?.receiver()?.texture();
+    let material = format!("flex_{width}_{height}");
+    Some((fitted_image(&lines, &overlay, tag, &material, width, height), (width, height)))
+}
+
+/// A bundled script can replace a stock GPS script at the same path. Bind a
+/// full-frame WestPlay overlay to the layout for that path. Leave portable
+/// accessories, pre-cropped images and all factory layers untouched.
+fn bind_catalog_overlay(path: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    // Only the bundled adapter uses this replacement. The factory script
+    // keeps its original slot, crop and truck allowlist.
+    let compat = path == "ui/gps.sii";
+    let (index, layout) = westplay_shared::screen_layouts()
+        .iter()
+        .enumerate()
+        .find(|(_, s)| if compat { s.id == GPS_COMPAT } else { s.gps_scripts.contains(&path) })?;
+    let text = std::str::from_utf8(bytes).ok()?;
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
+    let unit = if compat { TABLET_OVERLAY } else { "_nameless.westplay.screen" };
+    let overlay = blocks(&lines).into_iter().find(|b| b.name == unit && b.kind == "ui::text")?;
+    let tag = field(&lines, &overlay, "text")?.split_once("<img ")?.1.split_once('>')?.0;
+    let attrs: Vec<_> = tag.split_whitespace().collect();
+    if attrs.len() != 3
+        || !attrs.contains(&"xscale=stretch")
+        || !attrs.contains(&"yscale=stretch")
+        || !attrs.iter().any(|s| s.starts_with("src=/material/ui/westplay/screen_") && s.ends_with(".mat"))
+    {
+        return None;
+    }
+    let height = westplay_shared::ScreenLayout::texture_height(index);
+    Some(fitted_image(&lines, &overlay, tag, &texture_name(layout), SCREEN_WIDTH, height))
+}
+
+/// Preserve the script's original bounds and exclude the DDS padding from the sampled UVs.
+fn fitted_image(lines: &[&str], overlay: &Block<'_>, tag: &str, material: &str, width: u32, height: u32) -> Vec<u8> {
+    let right = f64::from(SCREEN_WIDTH) / f64::from(width);
+    let bottom = f64::from(SCREEN_HEIGHT) / f64::from(height);
+    let image = format!(
+        "<img src=/{SCREEN_DIR}/{material}.mat xscale=stretch yscale=stretch left=0 right={right:.10} top=0 bottom={bottom:.10}>"
+    );
+    let mut out = String::new();
+    for (i, &line) in lines.iter().enumerate() {
+        if i > overlay.start && i < overlay.end && line.trim_start().starts_with("text:") {
+            out.push_str(&line.replace(&format!("<img {tag}>"), &image));
+        } else {
+            out.push_str(line);
+        }
+    }
+    out.into_bytes()
+}
+
+/// Adaptive textures generated for this game's GPS scripts, paired with whether
+/// each belongs to a tablet eligible for the player's tablet-first preference.
+/// Third-party receivers are registered separately by their own vehicle packages.
+pub fn bundled_receivers(kind: Kind) -> Vec<([u32; 2], bool)> {
+    scan_addons(kind, None)
+}
+
+/// Use the same conversion for the host's list and the game mod. Skip non-UI
+/// assets when only the generated texture dimensions are wanted.
+fn scan_addons(kind: Kind, mut files: Option<&mut Vec<(String, Vec<u8>)>>) -> Vec<([u32; 2], bool)> {
     let groups: &[&str] = match kind {
-        crate::game::Kind::Ets2 => &["ets2-ythq", "ets2-phones", "ets2-gps-base"],
-        crate::game::Kind::Ats => &["ats-ythq", "ats-ythq-ford", "ats-ford"],
+        Kind::Ets2 => &["ets2-ythq", "ets2-phones", "ets2-gps-base"],
+        Kind::Ats => &["ats-ythq", "ats-ythq-ford", "ats-ford"],
     };
     let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(ADDONS)) else { return Vec::new() };
-    let mut files = Vec::new();
+    let mut sizes = std::collections::BTreeMap::new();
     for index in 0..archive.len() {
         let Ok(mut entry) = archive.by_index(index) else { continue };
         let name = entry.name().to_owned();
         let Some((group, path)) = name.split_once('/') else { continue };
-        if !groups.contains(&group) || path.is_empty() || matches!(path, "manifest.sii" | "description.txt" | "readme.txt") {
+        if !groups.contains(&group)
+            || path.is_empty()
+            || matches!(path, "manifest.sii" | "description.txt" | "readme.txt")
+            || (files.is_none() && !ui_script(path))
+        {
             continue;
         }
         let mut bytes = Vec::new();
@@ -644,7 +704,35 @@ fn addons(kind: crate::game::Kind) -> Vec<(String, Vec<u8>)> {
         if group == "ats-ythq" && path.ends_with(".pmg") {
             continue;
         }
-        files.push((path.to_owned(), clear_backdrop(bytes)));
+        if ui_script(path)
+            && let Some((fitted, (w, h))) = fit_portable_script(&bytes)
+        {
+            let tablet = matches!(
+                path,
+                "ui/dashboard/gps_ipad.sii" | "ui/dashboard/gps_ipad_pro.sii" | "ui/dashboard/gps_tab_sams.sii"
+            );
+            // One material per address. If a future phone and tablet share one,
+            // the plugin cannot tell them apart, so never promote the phone.
+            sizes.entry([w, h]).and_modify(|only_tablets| *only_tablets &= tablet).or_insert(tablet);
+            bytes = fitted;
+        }
+        if let Some(files) = files.as_mut() {
+            let bytes = bind_catalog_overlay(path, &bytes).unwrap_or(bytes);
+            files.push((path.to_owned(), clear_backdrop(bytes)));
+        }
+    }
+    sizes.into_iter().collect()
+}
+
+/// The add-ons of `kind`'s game ([ADDONS]), by their paths in it, with the GPS
+/// materials, texture objects and transparent textures referenced by their scripts.
+fn bundled_files(kind: Kind) -> Vec<(String, Vec<u8>)> {
+    let mut files = Vec::new();
+    for ([width, height], _) in scan_addons(kind, Some(&mut files)) {
+        let texture = format!("flex_{width}_{height}");
+        files.push((format!("{SCREEN_DIR}/{texture}.mat"), material(&texture).into_bytes()));
+        files.push((format!("{SCREEN_DIR}/{texture}.tobj"), tobj(&format!("/{SCREEN_DIR}/{texture}.dds"))));
+        files.push((format!("{SCREEN_DIR}/{texture}.dds"), transparent_dds(width, height)));
     }
     files
 }
@@ -673,12 +761,12 @@ fn ythq_item(kind: crate::game::Kind) -> &'static str {
 /// ETS2's (read from YTHQ Tablet, 2026-11-18): the Volvo FH 2021 and 2024's km/h and mph screens (one script each),
 /// the Renault T 2024's (its `computers_2024*.sui`), the Iveco S-Way's, and the Scania S and R's Smart Dash 10.1"
 /// (`scania-2025`, its `computers_2025*.sui`; the Scania S BEV's 7" screen names the same script but the mod makes
-/// its screens file's size its own, `SHARP_SCREENS`, which is mounted over YTHQ's). Their `gps_drawable_size`s stay
+/// its screens file's size its own, `rules::SCREENS`, which is mounted over YTHQ's). Their `gps_drawable_size`s stay
 /// YTHQ's (a render target's resolution: the texture's size and so the layout the plugin knows it by is ours). The MAN
 /// TGX 2020 shares the Iveco S-Way's script (`_h_nfb`): the truck's interior naming it with a YTHQ tablet fitted, its
 /// 256 x 256 canvas stretched over the TGX's whole screen surface, so WestPlay's page on it is the TGX's too (owner
 /// 2026-11-28: with the tablet fitted the TGX's screen kept YTHQ's own UI, WestPlay's only on the tablet whatever the
-/// display priority said; `westplay_shared::SHARED_LAYOUT_TRUCKS` has the TGX 2020 with the S-Way). Its YTHQ tablet
+/// display priority said; the shared layout registry has the TGX 2020 with the S-Way). Its YTHQ tablet
 /// shows WestPlay's tablet layout still, as does the tablet of every truck whose YTHQ tablet accessory names one of
 /// these scripts (the game's own scripts keep their factory screens).
 const YTHQ_SCREENS_ETS2: &[(&str, &str)] = &[
@@ -701,7 +789,7 @@ const YTHQ_SCREENS_ETS2: &[(&str, &str)] = &[
 /// middle band of it ([`YTHQ_TABLET_SHOWN`], its `ui_drawable_size`s (1024, 1024)). ETS2's names (`_nfb`, `_h_nfb`,
 /// the `uk_` ones, the Renault T 2024's) aren't in its files at all. Its layout is the stock GPS screen's (`generic`,
 /// `ui/gps.sii`), whose script YTHQ's takes the factory screens' place over; but American Truck Simulator's own screens
-/// aren't layouts of WestPlay's (`westplay_shared::SHARED_LAYOUT_TRUCKS`), so its factory screens keep YTHQ's picture
+/// aren't layouts of WestPlay's (the shared layout registry), so its factory screens keep YTHQ's picture
 /// and its tablets show WestPlay's only where the app's "WestPlay tablet" is chosen: WestPlay's tablet picture goes on
 /// that one script, on the part its tablets' screens show.
 const YTHQ_SCREENS_ATS: &[(&str, &str)] = &[("ui/dashboard/ythq_tablet_gps_mirror_h.sii", "generic")];
@@ -715,12 +803,12 @@ fn ythq_screens(kind: crate::game::Kind) -> &'static [(&'static str, &'static st
 }
 
 /// The part of a YTHQ Tablet screen script's window its display shows: the part the game's own screen of `layout`
-/// shows ([`SHOWN_PARTS`]), where YTHQ lays the script out as that screen (ETS2's, one script a screen), or the window
+/// shows ([`rules::shown`]), where YTHQ lays the script out as that screen (ETS2's, one script a screen), or the window
 /// whole (American Truck Simulator's one script: its trucks' displays show all of its 1024 x 1024 surface).
-fn ythq_shown(kind: crate::game::Kind, layout: &str) -> Option<&'static ShownPart> {
+fn ythq_shown(kind: Kind, layout: &str) -> Option<&'static ShownPart> {
     match kind {
-        crate::game::Kind::Ets2 => SHOWN_PARTS.iter().find(|(id, _)| *id == layout).map(|(_, part)| part),
-        crate::game::Kind::Ats => None,
+        Kind::Ets2 => rules::shown(layout),
+        Kind::Ats => None,
     }
 }
 
@@ -781,7 +869,7 @@ struct YthqScreens {
     /// Its tablets' models' screen materials, carried at paths of the mod's own.
     materials: Vec<String>,
     /// Its tablets' models whose screens sample its screens' texture (YTHQ's own models: the add-ons' of them are left
-    /// out of the mod, [`addons`]).
+    /// out of the mod, [`bundled_files`]).
     models: Vec<String>,
     /// The game's own interior screens files back, at the paths its own has ([`ythq_stock_interiors`]).
     stock: Vec<(String, Vec<u8>)>,
@@ -990,18 +1078,14 @@ fn ythq_stock_interiors(archives: &[Archive], game: &GameFiles) -> Vec<(String, 
     for root in YTHQ_VEHICLES {
         for vehicle in ythq_list(archives, root).1 {
             let interior = format!("{root}{vehicle}/interior/");
-            for file in ythq_list(archives, &interior)
-                .0
-                .into_iter()
-                .filter(|file| {
-                    // The screens files, and the interiors' own definitions: a mod's interior definition that names its
-                    // screen script as the interior's `gps_path` (YTHQ Tablet's do, its DAF 2021's and XD's among them)
-                    // takes the truck's centre screen whether or not a tablet is fitted; the game's own definition, its
-                    // own screen script, is what the mod carries over it (owner 2026-11-29: 「YTHQ 和达夫 NGD 冲突，
-                    // 达夫的两辆车没法显示中控车机」).
-                    (file.starts_with("computers") && file.ends_with(".sui")) || file.ends_with(".sii")
-                })
-            {
+            for file in ythq_list(archives, &interior).0.into_iter().filter(|file| {
+                // The screens files, and the interiors' own definitions: a mod's interior definition that names its
+                // screen script as the interior's `gps_path` (YTHQ Tablet's do, its DAF 2021's and XD's among them)
+                // takes the truck's centre screen whether or not a tablet is fitted; the game's own definition, its
+                // own screen script, is what the mod carries over it (owner 2026-11-29: 「YTHQ 和达夫 NGD 冲突，
+                // 达夫的两辆车没法显示中控车机」).
+                (file.starts_with("computers") && file.ends_with(".sui")) || file.ends_with(".sii")
+            }) {
                 let path = format!("{interior}{file}");
                 if made.iter().any(|(have, _)| *have == path) {
                     continue;
@@ -1072,10 +1156,8 @@ fn ythq_accessories(archives: &[Archive], kind: crate::game::Kind) -> YthqTablet
                     };
                     // Its own tablets': the ones of its screens. Any other accessory (YTHQ's, a mod's) is left as it
                     // is.
-                    let ours: Vec<&String> = ui_paths
-                        .iter()
-                        .filter(|ui_path| ythq_script(kind, ui_path.trim_start_matches('/')))
-                        .collect();
+                    let ours: Vec<&String> =
+                        ui_paths.iter().filter(|ui_path| ythq_script(kind, ui_path.trim_start_matches('/'))).collect();
                     if ours.is_empty() {
                         continue;
                     }
@@ -1210,11 +1292,8 @@ fn ythq_tablet_materials(archives: &[Archive], models: &[String], isolate: bool,
                         return (true, None);
                     }
                     let carried = if isolate { ythq_tablet_material_path(&material) } else { material.clone() };
-                    let text = if ours {
-                        text
-                    } else {
-                        text.replace(&format!("\"{factory}\""), &format!("\"{our_ui}\""))
-                    };
+                    let text =
+                        if ours { text } else { text.replace(&format!("\"{factory}\""), &format!("\"{our_ui}\"")) };
                     made.files.push((carried.clone(), text.into_bytes()));
                     made.screens.push(material.clone());
                     (true, Some(carried))
@@ -1255,8 +1334,7 @@ fn ythq_tablet_material_path(material: &str) -> String {
     if !stem.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return material.to_owned();
     }
-    let mut hash =
-        westplay_mapdata::cityhash::city_hash64(format!("{material}\u{0}westplay.ythq.tablet").as_bytes());
+    let mut hash = westplay_mapdata::cityhash::city_hash64(format!("{material}\u{0}westplay.ythq.tablet").as_bytes());
     if format!("{hash:016x}") == stem {
         hash ^= 1;
     }
@@ -1277,8 +1355,7 @@ fn replace_path(data: &mut [u8], from: &str, to: &str) -> bool {
     }
     let mut changed = false;
     let mut at = 0;
-    while let Some(found) = data.get(at..).and_then(|rest| rest.windows(from.len()).position(|window| window == from))
-    {
+    while let Some(found) = data.get(at..).and_then(|rest| rest.windows(from.len()).position(|window| window == from)) {
         let start = at + found;
         data[start..start + to.len()].copy_from_slice(to);
         changed = true;
@@ -1419,13 +1496,24 @@ pub fn ythq_screens_current(kind: crate::game::Kind, workshop: Option<&Path>, bu
 
 /// The mod built from `game` (the installed game, mounted), as the bytes of its `.scs` file; the tablet at the
 /// game's trucks' slots for it and at `mod_trucks` (the installed mods': `tablet::mod_trucks`); the cab's mark in the
-/// dashboard scripts of `cab_marks` (`cab_mark::for_tablet`). YTHQ Tablet's own screen scripts are patched and carried
-/// too (WestPlay's truck screen's picture and its tablet's), from its archive in `workshop` (the game's Workshop
-/// content folder: none, nothing of its to take over).
-/// Nothing of a mod's (owner 2026-11-16: WestPlay works on the vehicles it supports alone, the tablet in any).
+/// dashboard scripts of `cab_marks` (`cab_mark::for_tablet`). Bundled adapters use the game's Workshop
+/// folder, when available, to patch compatible packages automatically.
 pub fn build(
     game: &GameFiles,
     mod_trucks: &[crate::tablet::Spot],
+    cab_marks: &cab_mark::Marks,
+    kind: crate::game::Kind,
+    workshop: Option<&Path>,
+) -> Result<(Vec<u8>, Built), BuildError> {
+    let spots = crate::tablet::mounts(game, mod_trucks, &Default::default());
+    build_with_tablet_mounts(game, &spots, cab_marks, kind, workshop)
+}
+
+/// As [`build`], with the complete list of tablet accessories from [`crate::tablet::mounts`].
+/// Do not add base-game slots again after the selected profile has suppressed them.
+pub fn build_with_tablet_mounts(
+    game: &GameFiles,
+    spots: &[crate::tablet::Spot],
     cab_marks: &cab_mark::Marks,
     kind: crate::game::Kind,
     workshop: Option<&Path>,
@@ -1436,24 +1524,26 @@ pub fn build(
     ];
     let mut built = Built::default();
     for (index, layout) in screen_layouts().iter().enumerate() {
+        if layout.id == GPS_COMPAT && kind != Kind::Ets2 {
+            continue;
+        }
         let texture = texture_name(layout);
         let rows = ScreenLayout::texture_height(index);
         files.push((format!("{SCREEN_DIR}/{texture}.mat"), material(&texture).into_bytes()));
         files.push((format!("{SCREEN_DIR}/{texture}.tobj"), tobj(&format!("/{SCREEN_DIR}/{texture}.dds"))));
         files.push((format!("{SCREEN_DIR}/{texture}.dds"), transparent_dds(SCREEN_WIDTH, rows)));
+        // The compatibility template is installed with the bundled scripts after the
+        // factory GPS pass, so it has no base-game script of its own to patch.
+        if layout.id == GPS_COMPAT {
+            built.patched.push(layout.id);
+            continue;
+        }
         // WestPlay's tablet: its model shows the texture (no script draws it), whole or missing.
         if layout.id == TABLET {
             let screen = format!("/{SCREEN_DIR}/{texture}.tobj");
-            let trucks = crate::tablet::trucks(game).map(|own| {
-                let all: std::collections::BTreeSet<crate::tablet::Spot> =
-                    own.into_iter().chain(mod_trucks.iter().cloned()).collect();
-                all.into_iter().collect::<Vec<_>>()
-            });
             // Each truck's hanging point's pitch, from its interiors in the game (a mod truck's aren't there: none).
-            let made = trucks.and_then(|trucks| {
-                let pitches = crate::tablet::hanging_pitches(game, &trucks);
-                crate::tablet::files(&trucks, &pitches, &screen, ScreenLayout::texture_height(index))
-            });
+            let pitches = crate::tablet::hanging_pitches(game, spots);
+            let made = crate::tablet::files(spots, &pitches, &screen, rows);
             match made {
                 Ok(tablet) => {
                     files.extend(tablet);
@@ -1467,25 +1557,12 @@ pub fn build(
         // carries (`cab_mark::marks`, `patch_cluster_script`); nothing draws this layout but those. It is the mod's
         // only when one of them is a digital cluster's script.
         if layout.id == westplay_shared::CLUSTER {
-            let drawn = cab_marks.scripts.iter().any(|(_, text)| String::from_utf8_lossy(text).contains("westplay.cluster"));
+            let drawn =
+                cab_marks.scripts.iter().any(|(_, text)| String::from_utf8_lossy(text).contains("westplay.cluster"));
             if drawn {
                 built.patched.push(layout.id);
             } else {
                 built.missing.push(layout.id);
-            }
-            continue;
-        }
-        // A screen of WestPlay's own making: whole, or missing.
-        if let Some(own) = OWN_SCREENS.iter().find(|own| own.layout == layout.id) {
-            match layout.gps_scripts {
-                [script] => match own_screen_files(game, own, script, &texture, rows) {
-                    Ok(own_files) => {
-                        files.extend(own_files);
-                        built.patched.push(layout.id);
-                    }
-                    Err(_) => built.missing.push(layout.id),
-                },
-                _ => built.missing.push(layout.id),
             }
             continue;
         }
@@ -1511,30 +1588,10 @@ pub fn build(
     files.push((cab_mark::LIST.to_owned(), cab_marks.list().into_bytes()));
     files.extend(cab_marks.scripts.iter().cloned());
     built.cab_marks = cab_marks.scripts.len();
-    // The 7" screen at a size it shows sharp, if its interiors are as read (else the game's size stays, and
-    // the build says why).
-    match sharp_screen_files(game) {
-        Ok(sharp) => files.extend(sharp),
-        Err(why) => built.not_sharp = Some(why),
-    }
-    for path in SHARP_SCREENS {
-        match sharp_screens_file(game, path) {
-            Ok(Some(sharp)) => files.push(((*path).to_owned(), sharp)),
-            Ok(None) => {}
-            Err(why) => {
-                built.not_sharp.get_or_insert(why);
-            }
-        }
-    }
-    // The coaches' screens drawn sharp, where their screens are WestPlay's.
-    let (sized, why) = bus_screens_files(game, &built.patched);
-    files.extend(sized);
-    if let Some(why) = why {
-        built.not_sharp.get_or_insert(why);
-    }
+    apply_sizes(game, &mut files, &mut built);
     // What the add-ons bring, in place of the mod's own of the same path (their scripts say what WestPlay's screen
     // shows where they cover it).
-    let extras = addons(kind);
+    let extras = bundled_files(kind);
     let covered: std::collections::BTreeSet<String> = extras.iter().map(|(path, _)| path.clone()).collect();
     files.retain(|(path, _)| !covered.contains(path));
     files.extend(extras);
@@ -1553,7 +1610,7 @@ pub fn build(
     built.ythq_problem = (!ythq.problems.is_empty()).then(|| ythq.problems.join("; "));
     files.extend(ythq.files);
     // The game's own interior screens files back where YTHQ Tablet's own are ([`ythq_stock_interiors`]), but not over
-    // the mod's own of a path (a coach's screens file made sharp, `bus_screens_files`).
+    // the mod's own of a path (a coach's screens file made sharp, `patched_sizes`).
     for (path, text) in ythq.stock {
         if !files.iter().any(|(have, _)| *have == path) {
             built.ythq_stock += 1;
@@ -1573,17 +1630,20 @@ pub fn build(
     if !built.ythq_tablets.is_empty() {
         files.retain(|(path, _)| !YTHQ_TABLETS.contains(&path.as_str()));
     }
+    files.extend(phones::overrides(kind, workshop));
     files.sort_by(|a, b| a.0.cmp(&b.0));
     Ok((zip(&files), built))
 }
 
-/// The layout at `index`'s GPS scripts as the mod has them, of a screen the game draws itself (not the tablet, a mod
-/// vehicle's or one of WestPlay's own making): each script the game has, patched; a window screen's, WestPlay's own
-/// window where the game has none. None: the game has none of them (a DLC not installed).
+/// Produce the GPS script and its dependent files for both installation and
+/// cache checks. A copied interior is optional and must be installed as a unit.
 fn game_screen_scripts(game: &GameFiles, index: usize) -> Result<Vec<(String, Vec<u8>)>, BuildError> {
     let layout = &screen_layouts()[index];
     let (texture, rows) = (texture_name(layout), ScreenLayout::texture_height(index));
-    let window = WINDOW_SCREENS.iter().find(|screen| screen.layout == layout.id);
+    if let Some(copy) = rules::copy(layout.id) {
+        return Ok(own_screen_files(game, copy, &texture, rows).unwrap_or_default());
+    }
+    let window = rules::window(layout.id);
     let mut files = Vec::new();
     for &script in layout.gps_scripts {
         let original = game.read(script).map_err(|error| BuildError::Read(error.to_string()))?;
@@ -1593,10 +1653,9 @@ fn game_screen_scripts(game: &GameFiles, index: usize) -> Result<Vec<(String, Ve
             (None, Some(_)) => own_window(),
             (None, None) => continue,
         };
-        let shown = SHOWN_PARTS.iter().find(|(id, _)| *id == layout.id).map(|(_, part)| part);
         let patched = match window {
-            Some(window) => patch_window_script(&text, &texture, &window.shown, rows),
-            None => patch_gps_script(&text, &texture, shown, rows),
+            Some(shown) => patch_window_script(&text, &texture, shown, rows),
+            None => patch_gps_script(&text, &texture, rules::shown(layout.id), rows),
         }
         .map_err(|problem| BuildError::Script { script, problem })?;
         files.push((script.to_owned(), patched.into_bytes()));
@@ -1604,53 +1663,59 @@ fn game_screen_scripts(game: &GameFiles, index: usize) -> Result<Vec<(String, Ve
     Ok(files)
 }
 
-/// Whether the layout at `index` is a screen the game draws itself ([`game_screen_scripts`]).
-fn game_screen(index: usize) -> bool {
-    let id = screen_layouts()[index].id;
-    id != TABLET && !OWN_SCREENS.iter().any(|own| own.layout == id)
-}
-
-/// The coaches' screens files ([`BUS_SCREENS`]) made [`BUS_SIZE`], of those whose script's layout is among `patched`
-/// (WestPlay's screens in the mod); and why one couldn't be made, if one couldn't.
-fn bus_screens_files(game: &GameFiles, patched: &[&str]) -> (Vec<(String, Vec<u8>)>, Option<String>) {
-    let (mut files, mut why) = (Vec::new(), None);
-    for &(path, script) in BUS_SCREENS {
-        let ours =
-            screen_layouts().iter().any(|layout| layout.gps_scripts.contains(&script) && patched.contains(&layout.id));
-        match sized_screens_file(game, path, script, BUS_SIZE) {
-            Ok(Some(sized)) if ours => files.push((path.to_owned(), sized)),
-            Ok(_) => {}
-            Err(problem) => {
-                why.get_or_insert(problem);
-            }
-        }
-    }
-    (files, why)
-}
-
 /// Whether the mod built at `built` (WestPlay's `.scs`) has the screens the game draws itself as `game` (the installed
 /// game) would make them now: each of their scripts patched from the game's own, the same, none the game no longer
 /// has, and the coaches' screens files with them. Not so once a DLC with a screen of WestPlay's is installed after
 /// the mod was made (a player's Coaches DLC, 2026-11-15: the coaches showed the game's navigation), or a game update
 /// changes a script.
-pub fn game_screens_current(game: &GameFiles, built: &Path) -> bool {
+pub fn game_screens_current(game: &GameFiles, built: &Path, kind: Kind) -> bool {
     let Ok(archive) = Archive::open(built) else { return false };
     let ours = GameFiles::new(vec![Mount::Archive(archive)]);
-    let same = |path: &str, bytes: Option<&Vec<u8>>| ours.read(path).ok().flatten().as_ref() == bytes;
-    let mut patched = Vec::new();
-    for index in (0..screen_layouts().len()).filter(|&index| game_screen(index)) {
-        let layout = &screen_layouts()[index];
+    // Follow build()'s precedence: the bundled GPS overrides the stock script. Without
+    // this, the ETS2 add-ons introduced with phone support trigger a rebuild at every scan.
+    let extras: std::collections::BTreeMap<_, _> = bundled_files(kind).into_iter().collect();
+    let same =
+        |path: &str, bytes: Option<&Vec<u8>>| ours.read(path).ok().flatten().as_ref() == extras.get(path).or(bytes);
+    // Re-check generated portable scripts as well as the textures they sample.
+    // The bundled templates can change without an update to the game or its DLCs.
+    for (path, bytes) in &extras {
+        if check_contents(path, bytes) && !same(path, None) {
+            return false;
+        }
+    }
+    let mut expected = Built::default();
+    for (index, layout) in screen_layouts().iter().enumerate() {
+        if layout.id == TABLET || (layout.id == GPS_COMPAT && kind == Kind::Ets2) {
+            let texture = texture_name(layout);
+            for suffix in ["mat", "tobj", "dds"] {
+                let path = format!("{SCREEN_DIR}/{texture}.{suffix}");
+                if ours.read(&path).ok().flatten().is_none() {
+                    return false;
+                }
+            }
+        }
+        if layout.gps_scripts.is_empty() {
+            continue;
+        }
         let Ok(files) = game_screen_scripts(game, index) else { return false };
-        let made = |script: &str| files.iter().find(|(path, _)| path == script).map(|(_, bytes)| bytes);
-        if !layout.gps_scripts.iter().all(|&script| same(script, made(script))) {
+        if !files.iter().all(|(path, bytes)| same(path, Some(bytes))) {
+            return false;
+        }
+        // Also detect the removal of a script (DLC or interior no longer present).
+        if layout.gps_scripts.iter().any(|&path| !files.iter().any(|(p, _)| p == path) && !same(path, None)) {
             return false;
         }
         if !files.is_empty() {
-            patched.push(layout.id);
+            expected.patched.push(layout.id);
         }
     }
-    let (sized, _) = bus_screens_files(game, &patched);
-    BUS_SCREENS.iter().all(|&(path, _)| same(path, sized.iter().find(|(at, _)| at == path).map(|(_, bytes)| bytes)))
+    let mut sized = Vec::new();
+    apply_sizes(game, &mut sized, &mut expected);
+    sized.iter().all(|(path, bytes)| same(path, Some(bytes)))
+        && rules::screens()
+            .iter()
+            .chain(rules::patched_screens())
+            .all(|rule| sized.iter().any(|(path, _)| path == rule.path) || same(rule.path, None))
 }
 
 /// Writes the mod into `mod_dir` (WestPlay's own folder), replacing the one there whole: written beside it
@@ -1792,8 +1857,12 @@ pub fn patch_gps_script(text: &str, texture: &str, shown: Option<&ShownPart>, ro
         field(&lines, group, "my_children").unwrap_or("0").parse().map_err(|_| "my_children isn't a count")?;
     let coord = |name| field(&lines, group, name).ok_or_else(|| format!("the group has no {name}"));
     let number = |text: &str| text.parse::<f64>().map_err(|_| format!("the group's coordinate {text}"));
-    let (l, r, t, b) =
-        (number(coord("coords_l")?)?, number(coord("coords_r")?)?, number(coord("coords_t")?)?, number(coord("coords_b")?)?);
+    let (l, r, t, b) = (
+        number(coord("coords_l")?)?,
+        number(coord("coords_r")?)?,
+        number(coord("coords_t")?)?,
+        number(coord("coords_b")?)?,
+    );
     let whole = ShownPart { left: 0.0, right: 1.0, top: 0.0, bottom: 1.0 };
     let part = shown.unwrap_or(&whole);
     // Its coordinates go up the screen: the top is the larger. The frame's rows on the part, the texture's
@@ -1883,7 +1952,7 @@ pub fn patch_gps_script(text: &str, texture: &str, shown: Option<&ShownPart>, ro
 ///
 /// The window's own coordinates: YTHQ's pictures fill the window, and so the tablet's is shown whole. (The bridge that
 /// first overlaid it drew it 5.47% wider than the window and let the window's `clip_children` crop its sides, the
-/// owner finding it a size too big: 2026-11-16, the add-ons' copies shrunk back to the window, [`YTHQ_INSET_X`].) The
+/// owner finding it a size too big: 2026-11-16, the add-ons' copies shrunk back to the window, `YTHQ_INSET_X`.) The
 /// rest of the script stays as it is.
 fn patch_ythq_tablet_script(text: &str, texture: &str, shown: Option<&ShownPart>) -> Result<String, String> {
     if text.contains(TABLET_OVERLAY) {
@@ -2002,14 +2071,8 @@ pub fn patch_dashboard_script(text: &str, texture: &str) -> Result<String, Strin
     }
     let mut patched = add_to_window(text, "_nameless.westplay.cab", texture, SCREEN_LAYER, mark_corner)?;
     for (index, group) in full_window_groups(text)?.into_iter().enumerate() {
-        patched = add_to(
-            &patched,
-            &group,
-            &format!("_nameless.westplay.cab{index}"),
-            texture,
-            SCREEN_LAYER,
-            mark_corner,
-        )?;
+        patched =
+            add_to(&patched, &group, &format!("_nameless.westplay.cab{index}"), texture, SCREEN_LAYER, mark_corner)?;
     }
     Ok(patched)
 }
@@ -2105,7 +2168,7 @@ fn full_window_groups(text: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Adds the WestPlay screen image `texture` to a window screen's script ([`WindowScreen`]), over the part of the
+/// Adds the WestPlay screen image `texture` to a window screen's script, over the part of the
 /// window its glass shows (`shown`), on top. The rest of the script stays as it is.
 pub fn patch_window_script(text: &str, texture: &str, shown: &ShownPart, rows: u32) -> Result<String, String> {
     if text.contains("_nameless.westplay.screen") {
@@ -2302,6 +2365,194 @@ pub(crate) fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn rows(id: &str) -> u32 {
+        ScreenLayout::texture_height(screen_layouts().iter().position(|layout| layout.id == id).unwrap())
+    }
+
+    #[test]
+    fn bundled_overrides_of_catalog_scripts_are_explicit() {
+        // These predate the catalog. Keep the effective material visible in review
+        // whenever a bundled adapter replaces a GPS script from the base game.
+        let mut actual = std::collections::BTreeMap::new();
+        for kind in [Kind::Ets2, Kind::Ats] {
+            for (path, bytes) in bundled_files(kind) {
+                let Some(layout) =
+                    westplay_shared::screen_layouts().iter().find(|s| s.gps_scripts.contains(&path.as_str()))
+                else {
+                    continue;
+                };
+                let text = std::str::from_utf8(&bytes).unwrap();
+                let bound = westplay_shared::screen_layouts()
+                    .iter()
+                    .filter(|candidate| {
+                        text.contains(&format!("/material/ui/westplay/{}.mat", texture_name(candidate)))
+                    })
+                    .map(|candidate| candidate.id)
+                    .collect::<Vec<_>>();
+                assert!(actual.insert((layout.id, path), bound).is_none());
+            }
+        }
+        assert_eq!(
+            actual,
+            std::collections::BTreeMap::from([
+                (("generic", "ui/gps.sii".to_owned()), vec![GPS_COMPAT]),
+                (("bronco-24", "ui/dashboard/ford_bronco_gps_24.sii".to_owned()), vec!["bronco-24"]),
+                (("f150-2023", "ui/dashboard/ford_f150_gps_23.sii".to_owned()), vec!["f150-2023"]),
+            ])
+        );
+    }
+
+    #[test]
+    fn stock_overlays_only_change_the_westplay_image_and_crop_padding() {
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(ADDONS)).unwrap();
+        for (kind, group, path, source, slot) in [
+            (Kind::Ats, "ats-ford", "ui/dashboard/ford_bronco_gps_24.sii", "screen_scania_2025.mat", 12),
+            (Kind::Ats, "ats-ford", "ui/dashboard/ford_f150_gps_23.sii", "screen_scania_2025.mat", 13),
+            (Kind::Ets2, "ets2-gps-base", "ui/gps.sii", "screen_tablet.mat", 21),
+        ] {
+            let files = bundled_files(kind);
+            let mut raw = Vec::new();
+            std::io::Read::read_to_end(&mut archive.by_name(&format!("{group}/{path}")).unwrap(), &mut raw).unwrap();
+            let before = String::from_utf8(clear_backdrop(raw)).unwrap();
+            let after = std::str::from_utf8(&files.iter().find(|(p, _)| p == path).unwrap().1).unwrap();
+            let original = before.lines().find(|l| l.contains(source)).unwrap();
+            let replacement = after.lines().find(|l| l.contains("/westplay/screen_")).unwrap();
+            assert_eq!(after, before.replacen(original, replacement, 1));
+            let uv = replacement.split_once("bottom=").unwrap().1.split_once('>').unwrap().0.parse::<f64>().unwrap();
+            assert!((uv * f64::from(SCREEN_HEIGHT + slot) - f64::from(SCREEN_HEIGHT)).abs() < 0.000001);
+            assert!(bind_catalog_overlay(path, after.as_bytes()).is_none());
+        }
+    }
+
+    #[test]
+    fn portable_receivers_use_the_whole_glass() {
+        for width in [100, 179, 214, 222, 256, 512, 1080, 2048, 3840] {
+            for height in [100, 168, 256, 370, 452, 477, 720, 1024, 1440, 2400] {
+                let glass = DisplayRect { left: -17, right: width - 17, top: height + 9, bottom: 9 };
+                let place = glass.receiver().unwrap().place();
+                assert_eq!((place.columns, place.rows), (SCREEN_WIDTH, SCREEN_HEIGHT));
+                assert_eq!(place.width < place.height, width < height);
+                let ratio = f64::from(width.min(height)) / f64::from(width.max(height));
+                let long = f64::from(place.width.max(place.height));
+                let drawn = f64::from(place.width.min(place.height)) / long;
+                // The encoded short edge and the page's long edge each round to the nearest pixel.
+                assert!((drawn - ratio).abs() <= 0.5 / f64::from(SCREEN_WIDTH) + 0.5 / long);
+            }
+        }
+        let glass = DisplayRect { left: 1, right: 1, top: 10, bottom: 0 };
+        assert!(glass.receiver().is_none());
+        assert!(DisplayRect { left: i32::MIN, ..glass }.receiver().is_none());
+        assert!(DisplayRect { left: 0, bottom: 11, ..glass }.receiver().is_none());
+    }
+
+    #[test]
+    fn portable_overlays_follow_their_glass_and_preserve_the_factory_map() {
+        let script = r#"ui::text : _nameless.map {
+ text: "<img src=/material/ui/dashboard/bare_map.mat>"
+}
+ui::text : _nameless.westplay.tablet {
+ text: "<img src=/material/ui/westplay/screen_tablet.mat xscale=stretch yscale=stretch>"
+ coords_l: 12
+ coords_r: 252
+ coords_t: 526
+ coords_b: 14
+}
+"#;
+        let check = |source: &str| {
+            let (bytes, (w, h)) = fit_portable_script(source.as_bytes()).unwrap();
+            let patched = std::str::from_utf8(&bytes).unwrap();
+            assert!(patched.starts_with(source.split(TABLET_OVERLAY).next().unwrap()));
+            assert!(patched.contains(&format!("flex_{w}_{h}.mat")));
+            assert!(patched.contains(&format!(
+                "right={:.10} top=0 bottom={:.10}",
+                1280.0 / w as f64,
+                720.0 / h as f64
+            )));
+            assert_eq!(source.split("coords_l").last(), patched.split("coords_l").last());
+            assert!(fit_portable_script(&bytes).is_none());
+        };
+        check(script);
+        check(&script.replace("526", "130"));
+        check(&script.replace("526", "254"));
+        check(&script.replace("xscale=stretch yscale=stretch", "yscale=stretch  xscale=stretch"));
+        for from in ["bare_map.mat", "coords_r", TABLET_OVERLAY, "yscale=stretch>"] {
+            assert!(fit_portable_script(script.replace(from, "unknown").as_bytes()).is_none());
+        }
+        assert!(fit_portable_script(&[0xff]).is_none());
+    }
+
+    #[test]
+    fn bundled_receivers_match_only_generated_materials_for_each_game() {
+        for kind in Kind::ALL {
+            let files = bundled_files(kind);
+            let listed = bundled_receivers(kind);
+            let mut textures = std::collections::BTreeSet::new();
+            for (path, data) in &files {
+                if path.starts_with("material/ui/westplay/flex_") && path.ends_with(".dds") {
+                    let w = u32::from_le_bytes(data[16..20].try_into().unwrap());
+                    let h = u32::from_le_bytes(data[12..16].try_into().unwrap());
+                    assert_eq!(*path, format!("{SCREEN_DIR}/flex_{w}_{h}.dds"));
+                    assert!(textures.insert([w, h]));
+                    let src = format!("src=/{SCREEN_DIR}/flex_{w}_{h}.mat");
+                    assert!(files.iter().any(|(script, bytes)| {
+                        ui_script(script) && std::str::from_utf8(bytes).is_ok_and(|text| text.contains(&src))
+                    }));
+                }
+            }
+            assert!(listed.into_iter().map(|(address, _)| address).eq(textures));
+        }
+    }
+
+    #[test]
+    fn tablet_priority_only_includes_the_bundled_tablets() {
+        let files = bundled_files(Kind::Ets2);
+        let receivers = bundled_receivers(Kind::Ets2);
+        assert_eq!(receivers.iter().filter(|(_, tablet)| *tablet).count(), 3);
+        for (name, tablet) in [
+            ("ipad", true),
+            ("ipad_pro", true),
+            ("tab_sams", true),
+            ("h_apple", false),
+            ("v_apple", false),
+            ("h_sams", false),
+            ("v_sams", false),
+        ] {
+            let path = format!("ui/dashboard/gps_{name}.sii");
+            let bytes = &files.iter().find(|(p, _)| *p == path).unwrap().1;
+            let script = std::str::from_utf8(bytes).unwrap();
+            let registered = receivers.iter().find(|([w, h], _)| script.contains(&format!("/flex_{w}_{h}.mat")));
+            assert_eq!(registered.map(|(_, enabled)| *enabled), Some(tablet), "{path}");
+        }
+        assert!(bundled_receivers(Kind::Ats).iter().all(|(_, tablet)| !tablet));
+    }
+
+    #[test]
+    fn bundled_gps_overlays_are_fitted_without_device_names() {
+        let mut orientations = [0, 0];
+        let files: std::collections::BTreeMap<_, _> = bundled_files(Kind::Ets2).into_iter().collect();
+        for (path, bytes) in &files {
+            if !ui_script(path) {
+                continue;
+            }
+            let Ok(script) = std::str::from_utf8(bytes) else { continue };
+            if !script.contains(TABLET_OVERLAY) || !script.contains("bare_map.mat") {
+                continue;
+            }
+            let lines: Vec<_> = script.split_inclusive('\n').collect();
+            let block = blocks(&lines).into_iter().find(|b| b.name == TABLET_OVERLAY).unwrap();
+            let r = DisplayRect::read(&lines, &block).unwrap().receiver().unwrap();
+            let (w, h) = r.texture();
+            let base = format!("{SCREEN_DIR}/flex_{w}_{h}");
+            assert!(script.contains(&format!("src=/{base}.mat")), "{path}");
+            for ext in ["mat", "tobj", "dds"] {
+                assert!(files.contains_key(&format!("{base}.{ext}")));
+            }
+            orientations[usize::from(r.place().width < r.place().height)] += 1;
+        }
+        assert!(orientations.iter().all(|count| *count > 0), "{orientations:?}");
+    }
 
     /// A dashboard script as a digital cluster's (`man_tgx_2020.sii`, shortened): a 1440 x 540 window, its
     /// displays full-window groups.
@@ -2326,7 +2577,7 @@ mod tests {
         assert!(patched.contains("_nameless.westplay.cluster"), "{patched}");
         assert!(patched.contains("_nameless.westplay.cluster1"), "{patched}");
         assert!(patched.contains("coords_b: -"), "{patched}");
-        assert_eq!(crate::game_mod::texture_name(&screen_layouts()[westplay_shared::cluster_layout_index()]), "screen_cluster");
+        assert_eq!(texture_name(&screen_layouts()[westplay_shared::cluster_layout_index()]), "screen_cluster");
         assert_eq!(westplay_shared::page_height(westplay_shared::cluster_layout_index()), 480);
     }
 
@@ -2335,10 +2586,10 @@ mod tests {
     /// (the mod's is WestPlay's).
     #[test]
     fn the_add_ons_are_there_for_each_games_vehicles() {
-        let ets2 = addons(crate::game::Kind::Ets2);
+        let ets2 = bundled_files(crate::game::Kind::Ets2);
         assert!(ets2.iter().any(|(path, _)| path == "ui/dashboard/ythq_tablet_gps.sii"), "{} files", ets2.len());
         assert!(ets2.iter().all(|(path, _)| !path.ends_with("manifest.sii")));
-        let ats = addons(crate::game::Kind::Ats);
+        let ats = bundled_files(crate::game::Kind::Ats);
         assert!(ats.iter().any(|(path, _)| path == "ui/dashboard/ford_f150_gps_23.sii"), "{} files", ats.len());
         // Its YTHQ tablet trucks': their screens' materials (its own paths WestPlay's tablet texture, which the cars'
         // tablets sample), not their models (YTHQ's own show its UI, `the_ats_ythq_tablet_models_are_ythqs_own`).
@@ -2358,8 +2609,7 @@ mod tests {
         for name in ["mustang_67", "victoria_06"] {
             let path = format!("vehicle/car/upgrade/interior_decors/set_dashbrd/ythq_tablet_small_{name}.pmg");
             let entry = ats.iter().find(|(found, _)| *found == path).unwrap_or_else(|| panic!("no {path}"));
-            let model = westplay_mapdata::pmg::Pmg::read(&entry.1)
-                .unwrap_or_else(|| panic!("{path}: not a model"));
+            let model = westplay_mapdata::pmg::Pmg::read(&entry.1).unwrap_or_else(|| panic!("{path}: not a model"));
             // The screen face is the third piece (its material is WestPlay's tablet texture, the patched model's
             // own material list): 24 vertices, their UVs the whole texture now.
             let piece = model.piece(2).unwrap_or_else(|| panic!("{path}: no screen piece"));
@@ -2381,7 +2631,9 @@ mod tests {
             );
         }
         // The two games' add-ons don't cross: ETS2's get no ATS path (and the cars none), ATS's no bridge script.
-        assert!(ets2.iter().all(|(path, _)| !path.starts_with("vehicle/car/") && !path.starts_with("ui/dashboard/ford")));
+        assert!(
+            ets2.iter().all(|(path, _)| !path.starts_with("vehicle/car/") && !path.starts_with("ui/dashboard/ford"))
+        );
         assert!(ats.iter().all(|(path, _)| path != "ui/dashboard/ythq_tablet_gps.sii"));
         assert!(ats.iter().all(|(path, _)| !path.starts_with("vehicle/bus/")));
         // The Fords' backdrop left clear: their own screen shows while WestPlay doesn't draw on it.
@@ -2401,13 +2653,24 @@ mod tests {
         assert_ne!(addons_digest(), 0);
     }
 
+    #[test]
+    fn factory_script_mappings_resolve_to_real_layouts() {
+        for kind in Kind::ALL {
+            let mut scripts = std::collections::BTreeSet::new();
+            for &(script, id) in ythq_screens(kind) {
+                assert!(scripts.insert(script), "duplicate factory script {script}");
+                assert!(screen_layouts().iter().any(|l| l.id == id && !l.gps_scripts.is_empty()), "{id}");
+            }
+        }
+    }
+
     /// American Truck Simulator's YTHQ tablet models: none of the add-ons' (their screen faces laid out for WestPlay's
     /// tablet texture, the whole of it), YTHQ's own instead, which the mod's tablets draw its one script into the trucks'
     /// own screens' texture with: its own screen faces show that texture's middle band. The cars' YTHQ tablets stay:
     /// their screens sample WestPlay's tablet texture directly.
     #[test]
     fn the_ats_ythq_tablet_models_are_ythqs_own_not_the_add_ons() {
-        let ats = addons(Kind::Ats);
+        let ats = bundled_files(Kind::Ats);
         assert!(
             ats.iter().all(|(path, _)| !path.starts_with("vehicle/truck/upgrade/interior_decors/")),
             "the add-ons' YTHQ tablet models carried: {:?}",
@@ -2421,8 +2684,6 @@ mod tests {
         // The cars' YTHQ tablets: their models, and nothing else of a car mod's.
         assert_eq!(ats.iter().filter(|(path, _)| path.starts_with("vehicle/car/")).count(), 2);
     }
-
-    use super::*;
 
     #[test]
     fn installs_the_mod_whole_and_says_which_step_failed_where() {
@@ -2523,10 +2784,17 @@ mod tests {
 
     #[test]
     fn the_front_mirror_page_takes_the_screen_too() {
-        let shown = SHOWN_PARTS.iter().find(|(id, _)| *id == "man-tgx-2020").map(|(_, part)| part);
-        let patched = patch_gps_script(MIRROR_SCRIPT, "screen_man_tgx_2020", shown, 731).unwrap();
+        let shown = rules::shown("man-tgx-2020");
+        let patched = patch_gps_script(MIRROR_SCRIPT, "screen_man_tgx_2020", shown, rows("man-tgx-2020")).unwrap();
         let block = |name: &str| {
-            patched.split(&format!("ui::text : {name} {{")).nth(1).unwrap_or_else(|| panic!("{name}")).split("\n}").next().unwrap().to_owned()
+            patched
+                .split(&format!("ui::text : {name} {{"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("{name}"))
+                .split("\n}")
+                .next()
+                .unwrap()
+                .to_owned()
         };
         let coords = |text: &str| {
             text.lines()
@@ -2573,7 +2841,7 @@ mod tests {
     fn puts_the_screen_on_the_part_the_display_shows() {
         // The 7" Scania's: the stock square's full width, rows 12.2%-73.5% from its top.
         let square = SCRIPT.replace("coords_r: 1279", "coords_r: 256").replace("coords_t: 719", "coords_t: 256");
-        let shown = SHOWN_PARTS.iter().find(|(id, _)| *id == "generic").map(|(_, part)| part);
+        let shown = rules::shown("generic");
         let patched = patch_gps_script(&square, "screen_generic", shown, SCREEN_HEIGHT).unwrap();
         let placed = "screen_generic.mat xscale=stretch yscale=stretch>\"\n coords_l: 1\n coords_r: 255\n coords_t: 225\n coords_b: 68\n";
         assert!(patched.contains(placed), "{patched}");
@@ -2583,11 +2851,11 @@ mod tests {
 
     #[test]
     fn puts_the_frames_rows_on_the_screen_and_the_textures_extra_rows_below_it() {
-        // The Volvo FH's: its texture 726 rows (its index 6), its display showing all but 0.54-0.55% of each edge.
+        // The Volvo FH's: its display showing all but 0.54-0.55% of each edge.
         let script = SCRIPT.replace("coords_r: 1279", "coords_r: 1280").replace("coords_t: 719", "coords_t: 720");
-        let shown = SHOWN_PARTS.iter().find(|(id, _)| *id == "volvo-fh").map(|(_, part)| part);
-        let patched = patch_gps_script(&script, "screen_volvo_fh", shown, 726).unwrap();
-        // The part shown: 7 to 1273 across, 716 to 4 up; the frame's 720 rows over that, so the texture's 726 reach
+        let shown = rules::shown("volvo-fh");
+        let patched = patch_gps_script(&script, "screen_volvo_fh", shown, rows("volvo-fh")).unwrap();
+        // The part shown: 7 to 1273 across, 716 to 4 up; the frame's 720 rows over that, so the texture reaches
         // 6 rows' worth (5.9 units) further down, off the screen.
         let placed = "coords_l: 7\n coords_r: 1273\n coords_t: 716\n coords_b: -2\n";
         assert!(patched.contains(placed), "{patched}");
@@ -2602,17 +2870,18 @@ mod tests {
         let dir = root.join("def/vehicle/truck/scania.s_2024e/interior");
         std::fs::create_dir_all(&dir).unwrap();
         let files = GameFiles::new(vec![westplay_mapdata::files::Mount::Folder(root.clone())]);
-        let path = SHARP_SCREENS[0];
+        let rule = rules::screens().iter().find(|r| r.path.ends_with("scania.s_2024e/interior/computers.sui")).unwrap();
+        let path = rule.path;
         // Not in the game (its DLC not owned): nothing to make.
-        assert_eq!(sharp_screens_file(&files, path), Ok(None));
+        assert_eq!(sized_screens_file(&files, rule), Ok(None));
         // As the game has it: the size line made the sharp one, the rest as it was.
         let stock = "\tdashboard_path: \"/ui/dashboard/scania_s_2024e.sii\"\r\n\r\n\tgps_path: \"/ui/gps.sii\"\r\n\tgps_drawable_size: (256, 256)\r\n";
         std::fs::write(root.join(path), stock).unwrap();
-        let sharp = String::from_utf8(sharp_screens_file(&files, path).unwrap().unwrap()).unwrap();
+        let sharp = String::from_utf8(sized_screens_file(&files, rule).unwrap().unwrap()).unwrap();
         assert_eq!(sharp, stock.replace("(256, 256)", "(1024, 1024)"));
         // Another screen named: left as the game has it.
         std::fs::write(root.join(path), stock.replace("/ui/gps.sii", "/ui/dashboard/other_gps.sii")).unwrap();
-        assert!(sharp_screens_file(&files, path).is_err());
+        assert!(sized_screens_file(&files, rule).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -2623,32 +2892,30 @@ mod tests {
         // As the Coaches DLC has them (2026-11-12): the Scania's GPS first, the MAN's after its dashboard.
         let scania = "	gps_path: \"/ui/dashboard/scania_touring_23_gps.sii\"
 	gps_drawable_size: (512, 256)
-                      	dashboard_path: \"/ui/dashboard/scania_touring_23.sii\"
+                      \tdashboard_path: \"/ui/dashboard/scania_touring_23.sii\"
 	dashboard_drawable_size: (512, 512)
 ";
         let man = "	dashboard_path: \"/ui/dashboard/man_lions_24.sii\"
 	dashboard_drawable_size: (1024, 512)
-                   	gps_path: \"/ui/dashboard/man_lions_24_gps.sii\"
+                   \tgps_path: \"/ui/dashboard/man_lions_24_gps.sii\"
 	gps_drawable_size: (512, 256)
 ";
-        for (&(path, script), text) in BUS_SCREENS.iter().zip([scania, man]) {
+        for (layout, text) in [("scania-touring", scania), ("man-lions-24", man)] {
+            let rule = rules::patched_screens().iter().find(|r| r.layout == layout).unwrap();
+            let (path, script) = (rule.path, single_script(rule.layout).unwrap());
             // Not in the game (the DLC not owned): nothing to make.
-            assert_eq!(sized_screens_file(&files, path, script, BUS_SIZE), Ok(None));
+            assert_eq!(sized_screens_file(&files, rule), Ok(None));
             std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
             std::fs::write(root.join(path), text).unwrap();
             // The GPS screen's size made the Volvo FH's, the dashboard's as it was.
-            let sized = sized_screens_file(&files, path, script, BUS_SIZE).unwrap().unwrap();
+            let sized = sized_screens_file(&files, rule).unwrap().unwrap();
             let sized = String::from_utf8(sized).unwrap();
             let gps = format!("gps_path: \"/{script}\"");
             assert_eq!(sized, text.replace("gps_drawable_size: (512, 256)", "gps_drawable_size: (1024, 512)"));
             assert!(sized.contains(&gps));
             // Another screen named: left as the game has it.
             std::fs::write(root.join(path), text.replace(script, "ui/dashboard/other_gps.sii")).unwrap();
-            assert!(sized_screens_file(&files, path, script, BUS_SIZE).is_err());
-        }
-        // Each a layout's: the coaches' screens WestPlay's.
-        for (_, script) in BUS_SCREENS {
-            assert!(screen_layouts().iter().any(|layout| layout.gps_scripts.contains(script)), "{script}");
+            assert!(sized_screens_file(&files, rule).is_err());
         }
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -2716,7 +2983,10 @@ mod tests {
     fn marks_each_display_of_a_dashboard_that_has_them() {
         let script = "SiiNunit\n{\nui::window : _nameless.wnd {\n my_children: 2\n my_children[0]: _nameless.d1\n my_children[1]: _nameless.small\n coords_l: 0\n coords_r: 1440\n coords_t: 540\n coords_b: 0\n my_parent: null\n}\n\nui::group : _nameless.d1 {\n my_children: 0\n coords_l: 0\n coords_r: 1440\n coords_t: 540\n coords_b: 0\n my_parent: _nameless.wnd\n}\n\nui::group : _nameless.small {\n my_children: 0\n coords_l: 0\n coords_r: 100\n coords_t: 540\n coords_b: 0\n my_parent: _nameless.wnd\n}\n\n}\n";
         let patched = patch_dashboard_script(script, "cab_mark").unwrap();
-        assert!(patched.contains("ui::group : _nameless.d1 {\n my_children: 1\n my_children[0]: _nameless.westplay.cab0\n"), "{patched}");
+        assert!(
+            patched.contains("ui::group : _nameless.d1 {\n my_children: 1\n my_children[0]: _nameless.westplay.cab0\n"),
+            "{patched}"
+        );
         assert!(patched.contains("my_parent: _nameless.d1\n"), "{patched}");
         // Not in a group that covers only part of the window.
         assert!(!patched.contains("my_parent: _nameless.small\n}\n\nui::text"), "{patched}");
@@ -2741,12 +3011,16 @@ mod tests {
 
     #[test]
     fn makes_a_transparent_texture_of_each_layouts_size() {
-        let dds = transparent_dds(1280, 721);
-        assert_eq!(&dds[..4], b"DDS ");
-        assert_eq!(u32::from_le_bytes(dds[12..16].try_into().unwrap()), 721);
-        assert_eq!(u32::from_le_bytes(dds[128..132].try_into().unwrap()), 91);
-        assert_eq!(dds.len(), 148 + 1280 * 721 * 4);
-        assert!(dds[148..].iter().all(|&byte| byte == 0));
+        for (index, layout) in screen_layouts().iter().enumerate() {
+            let height = ScreenLayout::texture_height(index);
+            let dds = transparent_dds(SCREEN_WIDTH, height);
+            assert_eq!(&dds[..4], b"DDS ");
+            assert_eq!(u32::from_le_bytes(dds[12..16].try_into().unwrap()), height, "{}", layout.id);
+            assert_eq!(u32::from_le_bytes(dds[16..20].try_into().unwrap()), SCREEN_WIDTH);
+            assert_eq!(u32::from_le_bytes(dds[128..132].try_into().unwrap()), 91);
+            assert_eq!(dds.len(), 148 + (SCREEN_WIDTH * height * 4) as usize);
+            assert!(dds[148..].iter().all(|&byte| byte == 0));
+        }
     }
 
     /// The real thing: the mod built from the game installed on this PC (written to the temp folder, not the
@@ -2764,7 +3038,11 @@ mod tests {
         for layout in screen_layouts().iter().filter(|layout| built.patched.contains(&layout.id)) {
             for script in layout.gps_scripts.iter().filter_map(|script| archive.read(script).unwrap()) {
                 let script = String::from_utf8(script).unwrap();
-                assert!(script.contains("_nameless.westplay.screen"), "{}", layout.id);
+                if layout.id == "generic" {
+                    assert!(script.contains("/westplay/screen_gps_compat.mat"));
+                } else {
+                    assert!(script.contains("_nameless.westplay.screen"), "{}", layout.id);
+                }
             }
         }
         // The tablet, in the game's trucks.
@@ -2808,10 +3086,7 @@ mod tests {
         for (path, text) in &made.stock {
             assert!(!String::from_utf8_lossy(text).contains("/ui/dashboard/ythq"), "{path}");
         }
-        assert_eq!(
-            made.screens,
-            ythq_screens(game.kind).iter().map(|(path, _)| *path).collect::<Vec<_>>()
-        );
+        assert_eq!(made.screens, ythq_screens(game.kind).iter().map(|(path, _)| *path).collect::<Vec<_>>());
         // Its tablets' models' screen materials: the trucks' own screens' texture object no more, its tablets' own
         // instead (what every tablet's definition draws its UI into).
         assert!(!made.materials.is_empty());
@@ -2960,9 +3235,9 @@ mod tests {
 
     /// The `coords_…` lines of a block's text, as `<name>: <value>`.
     fn tablet_lines<'a>(text: &'a str, name: &str) -> &'a str {
-        text.lines().find_map(|line| line.trim().strip_prefix(name)).map_or("", |rest| {
-            rest.trim_start().strip_prefix(':').map_or("", str::trim)
-        })
+        text.lines()
+            .find_map(|line| line.trim().strip_prefix(name))
+            .map_or("", |rest| rest.trim_start().strip_prefix(':').map_or("", str::trim))
     }
 
     /// A script's window's coordinates (`coords_l` to `coords_b`), in order.
@@ -3001,46 +3276,88 @@ mod tests {
     }
 
     #[test]
+    fn only_ets2_replaces_the_factory_gps_with_an_independent_compatibility_screen() {
+        let root = smart_dash_game("compat-gps", "/ui/dashboard/scania_2025_gps.sii");
+        std::fs::write(root.join("ui/gps.sii"), SCRIPT).unwrap();
+        let files = GameFiles::new(vec![Mount::Folder(root.clone())]);
+        for kind in Kind::ALL {
+            let (bytes, built) = build(&files, &[], &cab_mark::Marks::default(), kind, None).unwrap();
+            let path = install(&bytes, &root, kind).unwrap();
+            assert!(game_screens_current(&files, &path, kind));
+            let archive = Archive::open(&path).unwrap();
+            let gps = String::from_utf8(archive.read("ui/gps.sii").unwrap().unwrap()).unwrap();
+            assert!(!gps.contains("screen_tablet.mat"));
+            let compat = kind == Kind::Ets2;
+            assert_eq!(built.patched.contains(&GPS_COMPAT), compat);
+            assert_eq!(gps.contains("screen_gps_compat.mat"), compat);
+            assert_eq!(gps.contains("screen_generic.mat"), !compat);
+            for name in ["screen_tablet", "screen_gps_compat"] {
+                let exists = name == "screen_tablet" || compat;
+                for ext in ["mat", "tobj", "dds"] {
+                    let file = archive.read(&format!("{SCREEN_DIR}/{name}.{ext}")).unwrap();
+                    assert_eq!(file.is_some(), exists, "{kind:?} {name}.{ext}");
+                    if ext == "dds"
+                        && let Some(dds) = file
+                    {
+                        let height = u32::from_le_bytes(dds[12..16].try_into().unwrap());
+                        assert_eq!(height, if name == "screen_tablet" { 727 } else { 741 });
+                    }
+                }
+            }
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_dlc_installed_after_the_mod_was_made_has_it_made_again() {
         let root = smart_dash_game("dlc-later", "/ui/dashboard/scania_2025_gps.sii");
         let files = GameFiles::new(vec![westplay_mapdata::files::Mount::Folder(root.clone())]);
         let out = root.join("westplay.scs");
         let make = || {
-            let (bytes, built) = build(&files, &[], &cab_mark::Marks::default(), crate::game::Kind::Ets2, None).unwrap();
+            let (bytes, built) =
+                build(&files, &[], &cab_mark::Marks::default(), crate::game::Kind::Ets2, None).unwrap();
             std::fs::write(&out, bytes).unwrap();
             built
         };
         // Made without the Coaches DLC: as the game has its screens.
         assert!(!make().patched.contains(&"man-lions-24"));
-        assert!(game_screens_current(&files, &out));
+        assert!(game_screens_current(&files, &out, Kind::Ets2));
         // The DLC installed since (a player's, 2026-11-15): the MAN Lion's Coach's script and screens file.
         let write = |path: &str, text: &str| {
             std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
             std::fs::write(root.join(path), text).unwrap();
         };
+        // An interior can change even if its shared GPS script stays identical.
+        let direct = "def/vehicle/truck/scania.s_2024e/interior/computers.sui";
+        write(direct, "\tgps_path: \"/ui/gps.sii\"\n\tgps_drawable_size: (256, 256)\n");
+        assert!(!game_screens_current(&files, &out, Kind::Ets2));
+        make();
+        assert!(game_screens_current(&files, &out, Kind::Ets2));
+        std::fs::remove_file(root.join(direct)).unwrap();
+        assert!(!game_screens_current(&files, &out, Kind::Ets2));
         write("ui/dashboard/man_lions_24_gps.sii", CAMERA_SCRIPT);
-        let (screens, _) = BUS_SCREENS[1];
+        let screens = "def/vehicle/bus/man.lions_24/interior/computers.sui";
         write(
             screens,
             "\tdashboard_path: \"/ui/dashboard/man_lions_24.sii\"\n\tgps_path: \"/ui/dashboard/man_lions_24_gps.sii\"\n\
              \tgps_drawable_size: (512, 256)\n",
         );
-        assert!(!game_screens_current(&files, &out));
+        assert!(!game_screens_current(&files, &out, Kind::Ets2));
         // Made again: the coach's screen WestPlay's, drawn at the coaches' size, and the mod as the game has it.
         assert!(make().patched.contains(&"man-lions-24"));
-        assert!(game_screens_current(&files, &out));
+        assert!(game_screens_current(&files, &out, Kind::Ets2));
         let archive = westplay_mapdata::archive::Archive::open(&out).unwrap();
         let sized = String::from_utf8(archive.read(screens).unwrap().unwrap()).unwrap();
-        assert!(sized.contains(BUS_SIZE), "{sized}");
+        assert!(sized.contains("gps_drawable_size: (1024, 512)"), "{sized}");
         // A game update changing a script: not as the game has it any more.
         write("ui/dashboard/man_lions_24_gps.sii", &CAMERA_SCRIPT.replace("layer: 5", "layer: 6"));
-        assert!(!game_screens_current(&files, &out));
+        assert!(!game_screens_current(&files, &out, Kind::Ets2));
         // The DLC gone again: its screen in the mod is no longer the game's.
         std::fs::remove_file(root.join("ui/dashboard/man_lions_24_gps.sii")).unwrap();
         std::fs::remove_file(root.join(screens)).unwrap();
-        assert!(!game_screens_current(&files, &out));
+        assert!(!game_screens_current(&files, &out, Kind::Ets2));
         make();
-        assert!(game_screens_current(&files, &out));
+        assert!(game_screens_current(&files, &out, Kind::Ets2));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -3139,7 +3456,7 @@ ui::text : _nameless._.map {
             String::from_utf8(archive.read(script).unwrap().unwrap()).unwrap()
         };
         // WestPlay's image over the toy GPS's whole window (each bus's glass shows its own part of it:
-        // `westplay_shared::page_place`), on top of its map: the frame's rows over it, its texture's 728 below it, each
+        // `westplay_shared::page_place`), on top of its map: the frame's rows over it, the texture's padding below it, each
         // edge a unit beyond.
         let patched = built_script(&with_toy);
         assert!(
@@ -3152,18 +3469,28 @@ ui::text : _nameless._.map {
             "{patched}"
         );
         assert!(patched.contains("screen_ob_gps.mat"), "{patched}");
-        assert!(patched.contains(" coords_l: -1
+        assert!(
+            patched.contains(
+                " coords_l: -1
  coords_r: 301
  coords_t: 169
  coords_b: -3
-"), "{patched}");
+"
+            ),
+            "{patched}"
+        );
         // A player without Cabin Accessories: a window of WestPlay's at its path, its image alone.
         let own = built_script(&GameFiles::new(Vec::new()));
-        assert!(own.contains(" coords_l: -1
+        assert!(
+            own.contains(
+                " coords_l: -1
  coords_r: 1001
  coords_t: 1001
  coords_b: -13
-"), "{own}");
+"
+            ),
+            "{own}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3284,8 +3611,7 @@ ui::text : _nameless._.map {
         my_parent: _nameless.025feab00\n\t}\n\n}\n";
     /// Its tablets' model (shortened): its screen face's material the trucks' own screens' texture object (the one the
     /// add-ons also replace), its case's another.
-    const ATS_YTHQ_PMD_PATH: &str =
-        "vehicle/truck/upgrade/interior_decors/toyac/volvo.vnl2025tr/ythq_tablettb.pmd";
+    const ATS_YTHQ_PMD_PATH: &str = "vehicle/truck/upgrade/interior_decors/toyac/volvo.vnl2025tr/ythq_tablettb.pmd";
     const ATS_YTHQ_PMD: &str = "\u{1}mdl vehicle/truck/upgrade/interior_decors/toyac/volvo.vnl2025tr/ythq_tablettb\
          \u{0}/automat/5d/5d8cd8f82a29c50f.mat\u{0}/automat/2b/2ba00d35b06091aa.mat\u{0}";
     const ATS_YTHQ_SCREEN_MAT: &str = "automat/5d/5d8cd8f82a29c50f.mat";
@@ -3319,11 +3645,15 @@ ui::text : _nameless._.map {
             (ATS_YTHQ_PMD_PATH, ATS_YTHQ_PMD.to_owned()),
             (
                 ATS_YTHQ_SCREEN_MAT,
-                format!("effect : \"eut2.dif.lum.spec.lvcol.rfx\" {{\n\ttexture : \"texture_base\" {{\n\t\tsource : \"/{YTHQ_FACTORY_UI}\"\n\t}}\n}}\n"),
+                format!(
+                    "effect : \"eut2.dif.lum.spec.lvcol.rfx\" {{\n\ttexture : \"texture_base\" {{\n\t\tsource : \"/{YTHQ_FACTORY_UI}\"\n\t}}\n}}\n"
+                ),
             ),
             (
                 ATS_YTHQ_CASE_MAT,
-                format!("effect : \"eut2.dif.spec.rfx\" {{\n\ttexture : \"texture_base\" {{\n\t\tsource : \"/vehicle/truck/upgrade/interior_decors/toyac/ythq_tablet_case.tobj\"\n\t}}\n}}\n"),
+                format!(
+                    "effect : \"eut2.dif.spec.rfx\" {{\n\ttexture : \"texture_base\" {{\n\t\tsource : \"/vehicle/truck/upgrade/interior_decors/toyac/ythq_tablet_case.tobj\"\n\t}}\n}}\n"
+                ),
             ),
             (YTHQ_TABLET_UI_PATH, "tobj".to_owned()),
         ];
@@ -3428,9 +3758,9 @@ ui::text : _nameless._.map {
     /// 2026-11-28: "就是ythq会把卡车原版的中控也变成他的，不要让ythq修改这个").
     #[test]
     fn ythq_tablets_interiors_screens_files_are_put_back_to_the_games() {
-        let stock = "SiiNunit\n{\n\tgps_path: \"/ui/dashboard/man_tgx_2020_gps.sii\"\n\tgps_drawable_size: (1024, 512)\n}\n";
-        let theirs =
-            "SiiNunit\n{\n\tgps_path: \"/ui/dashboard/ythq_tablet_gps_mirror_h_nfb.sii\"\n\tgps_drawable_size: (512, 512)\n}\n";
+        let stock =
+            "SiiNunit\n{\n\tgps_path: \"/ui/dashboard/man_tgx_2020_gps.sii\"\n\tgps_drawable_size: (1024, 512)\n}\n";
+        let theirs = "SiiNunit\n{\n\tgps_path: \"/ui/dashboard/ythq_tablet_gps_mirror_h_nfb.sii\"\n\tgps_drawable_size: (512, 512)\n}\n";
         let path = "def/vehicle/truck/man.tgx_2020/interior/computers.sui";
         let root = std::env::temp_dir().join(format!("westplay-stock-interiors-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -3529,10 +3859,7 @@ ui::text : _nameless._.map {
         // too), every other field as YTHQ wrote them (`ui_drawable_size` included).
         let dash = text("def/vehicle/truck/volvo.fh_2021/accessory/toyac/ythq_larger_tablet.sii");
         assert!(dash.contains("ui_path: \"/ui/dashboard/westplay_ythq/ythq_tablet_gps_mirror_nfb.sii\""), "{dash}");
-        assert!(
-            dash.contains(&format!("ui_drawable_texture_path: \"/{YTHQ_TABLET_UI}\"")),
-            "{dash}"
-        );
+        assert!(dash.contains(&format!("ui_drawable_texture_path: \"/{YTHQ_TABLET_UI}\"")), "{dash}");
         assert!(dash.contains("ui_drawable_size: (512, 512)"), "{dash}");
         assert!(
             dash.contains("interior_model: \"/vehicle/truck/upgrade/interior_decors/toyac/volvo.fh_2021/"),
@@ -3633,8 +3960,8 @@ ui::text : _nameless._.map {
         // A definition with its `ui_path` not quoted (a YTHQ version written otherwise): its tablets' scripts can't be
         // pointed at copies, so they keep WestPlay's tablet picture on the factory screens' scripts, as before them.
         let tablet = "/ui/dashboard/ythq_tablet_gps_mirror_nfb.sii";
-        let unquoted = ythq_accessory("ythq.larger.tablet.volvo.fh_2021.toyac", tablet)
-            .replace(&format!("\"{tablet}\""), tablet);
+        let unquoted =
+            ythq_accessory("ythq.larger.tablet.volvo.fh_2021.toyac", tablet).replace(&format!("\"{tablet}\""), tablet);
         let files = vec![
             ("ui/dashboard/ythq_tablet_gps_mirror_nfb.sii", YTHQ_SCRIPT.to_owned()),
             ("def/vehicle/truck/volvo.fh_2021/accessory/toyac/ythq_larger_tablet.sii", unquoted),
@@ -3674,8 +4001,7 @@ ui::text : _nameless._.map {
         let workshop = ythq_workshop("unread", Kind::Ets2, &[("ui/dashboard/ythq_tablet_gps_mirror_nfb.sii", &bad)]);
         let game = GameFiles::new(Vec::new());
         let (bytes, built) =
-            build(&game, &[], &cab_mark::Marks::default(), crate::game::Kind::Ets2, Some(workshop.as_path()))
-                .unwrap();
+            build(&game, &[], &cab_mark::Marks::default(), crate::game::Kind::Ets2, Some(workshop.as_path())).unwrap();
         assert!(built.ythq.is_empty());
         let problem = built.ythq_problem.as_deref().unwrap_or_default();
         assert!(problem.contains("ythq_tablet_gps_mirror_nfb.sii: no group with id 100"), "{problem}");
@@ -3727,7 +4053,10 @@ ui::text : _nameless._.map {
             ("ui/dashboard/ythq_tablet_gps_mirror_nfb.sii", YTHQ_SCRIPT.to_owned()),
             (
                 "def/vehicle/truck/volvo.fh_2021/accessory/toyac/ythq_larger_tablet.sii",
-                ythq_accessory("ythq.larger.tablet.volvo.fh_2021.toyac", "/ui/dashboard/ythq_tablet_gps_mirror_nfb.sii"),
+                ythq_accessory(
+                    "ythq.larger.tablet.volvo.fh_2021.toyac",
+                    "/ui/dashboard/ythq_tablet_gps_mirror_nfb.sii",
+                ),
             ),
         ];
         files.extend(ythq_tablet_files().into_iter().filter(|(path, _)| *path != YTHQ_TABLET_UI_PATH));

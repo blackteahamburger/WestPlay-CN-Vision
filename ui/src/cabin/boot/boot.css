@@ -1,6 +1,7 @@
 /* Boot sequence (BootScreen.tsx). Covers the whole screen, including the OEM strip. Durations below must
    add up to SPLASH_MS (2400 ms) and CONNECTING_MS (2600 ms) in state/power.ts. */
 .boot {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   position: absolute;
   inset: 0;
   z-index: 20;
@@ -20,7 +21,7 @@
 
 /* The logos and the wordmarks follow the Text Size, as the rest of the screen's text does (owner 2026-10-24). */
 .boot-brand-logo {
-  width: calc(560px * var(--text-scale, 1));
+  width: min(82vw, calc(560px * var(--text-scale, 1)));
   max-height: calc(260px * var(--text-scale, 1));
   object-fit: contain;
   /* Truck boot screens show the logo white on black, whatever colour the logo file uses. */
@@ -62,6 +63,7 @@
 
 .boot-intro {
   display: flex;
+  width: max-content;
   align-items: center;
   column-gap: calc(30px * var(--text-scale, 1));
   animation: intro-out 400ms var(--motion-ease) 2200ms both;

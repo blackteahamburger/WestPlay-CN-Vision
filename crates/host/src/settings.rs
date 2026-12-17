@@ -425,9 +425,8 @@ pub struct ScreenSettings {
     /// How often WestPlay hands the game a new frame (Settings › Display & Performance › Screen Refresh Rate).
     #[serde(deserialize_with = "lenient")]
     pub refresh_rate: RefreshRate,
-    /// Which of the cab's two screens WestPlay fills first (the companion's Truck Screen › Display priority):
-    /// off, the truck's own screen, as it always did (WestPlay's tablet then stays blank in a truck whose own
-    /// screen shows WestPlay); on, WestPlay's tablet, the truck's own screens then keeping the game's own.
+    /// Show WestPlay on a fitted tablet and leave the vehicle's own screen clear.
+    /// Otherwise prefer the vehicle screen and leave the tablet blank when both are available.
     #[serde(deserialize_with = "lenient")]
     pub tablet_first: bool,
     /// Whether WestPlay draws its page on the truck's instrument cluster (off until the player turns it on): on,

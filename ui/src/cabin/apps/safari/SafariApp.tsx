@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo
 import type { SafariList, SafariTabState } from '../../../shared/host'
 import { TextField } from '../../keyboard/TextField'
 import { type Typing, useKeyboard } from '../../keyboard/store'
+import { useReceiverSize } from '../../shell/receiver'
 import { useText } from '../../state/text'
 import { engineName, shownAddress, siteOf } from './address'
 import {
@@ -67,7 +68,10 @@ export function SafariApp() {
   const page = useSafari((state) => (state.active === null ? undefined : state.pages[state.active]))
   const view = useSafari((state) => state.view)
   const typing = useSafari((state) => state.typing)
+  const receiver = useReceiverSize()
   const compact = useSafari((state) => state.tabBar === 'compact')
+  const panel = useRef<HTMLElement>(null)
+  const [splitTabs, setSplitTabs] = useState(false)
   const tinted = useSafari((state) => state.pageColour)
 
   // Opened onto no tab: a new one, its address field typed into, as Safari opens.
@@ -84,10 +88,28 @@ export function SafariApp() {
   const showsPage = pageShown && !!tab?.url && !page?.failed
   const pageLive = showsPage && view === 'page' && !covered
   const full = showsPage && !!page?.fullScreen
+  // Try the compact tabs at their actual minimum widths. Only move them to
+  // the scrollable track while they would squeeze out the address controls.
+  useLayoutEffect(() => {
+    const track = panel.current?.querySelector<HTMLElement>('.sf-compact-tabs:not(.typing)')
+    if (!receiver || !track) return
+    const fit = () => {
+      track.removeAttribute('data-split')
+      const split = track.scrollWidth > track.clientWidth
+      track.toggleAttribute('data-split', split)
+      setSplitTabs(split)
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(track)
+    return () => observer.disconnect()
+  }, [receiver, compact, typing, tabs.length, pageShown, full])
+
   const colours = pageColours(tinted && showsPage && typing === null ? page?.theme : undefined)
 
   return (
     <section
+      ref={panel}
       className={`app-panel safari-app${full ? ' full-screen' : ''}${colours ? ` page-${colours.look}` : ''}`}
       style={colours ? ({ '--sf-bar': colours.bar } as CSSProperties) : undefined}
       aria-label={text.apps.safari}
@@ -96,7 +118,7 @@ export function SafariApp() {
         <>
           {!full && <Toolbar tab={tab} page={page} compact={compact} />}
           {/* Not while the address is typed into: a cab's screen is short, and what's typed is suggested there. */}
-          {!full && !compact && tabs.length > 1 && typing === null && <TabBar />}
+          {!full && (!compact || (receiver && splitTabs)) && tabs.length > 1 && typing === null && <TabBar />}
           <div className="sf-content">
             {tab && !tab.url && <StartPage />}
             {tab && tab.url && page?.failed && <ErrorPage tab={tab} reason={page.failed} />}
@@ -404,12 +426,19 @@ function TabBar() {
   const track = useRef<HTMLDivElement>(null)
   const [highlight, setHighlight] = useState<{ left: number; width: number } | null>(null)
   useLayoutEffect(() => {
-    const element = track.current?.querySelector<HTMLElement>('.sf-tab.active')
-    if (!element) return setHighlight(null)
-    const place = () => setHighlight({ left: element.offsetLeft, width: element.offsetWidth })
+    const bar = track.current
+    const element = bar?.querySelector<HTMLElement>('.sf-tab.active')
+    if (!bar || !element) return setHighlight(null)
+    const place = () => {
+      setHighlight({ left: element.offsetLeft, width: element.offsetWidth })
+      if (bar.scrollWidth > bar.clientWidth) {
+        element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
+    }
     place()
     const resized = new ResizeObserver(place)
     resized.observe(element)
+    resized.observe(bar)
     return () => resized.disconnect()
   }, [active, tabs.length])
   return (

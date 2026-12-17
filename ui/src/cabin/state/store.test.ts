@@ -18,6 +18,22 @@ afterEach(() => {
 })
 
 describe('the saved Settings choices', () => {
+  it('ignores the previous screen from older saves and no longer writes a page', async () => {
+    const storage = savedStorage({
+      navigation: { route: { kind: 'app', app: 'settings' }, base: 'home', recents: ['settings'] },
+      hours24: false,
+    }, 3)
+    vi.stubGlobal('localStorage', storage)
+    const { useCabin } = await import('./store')
+    const { INITIAL_NAVIGATION } = await import('./navigation')
+    expect(useCabin.getState().navigation).toEqual(INITIAL_NAVIGATION)
+    expect(useCabin.getState().hours24).toBe(false)
+    useCabin.getState().navigate({ type: 'openApp', app: 'settings' })
+    const saved = JSON.parse(storage.getItem('westplay.cabin')!).state
+    expect(saved).not.toHaveProperty('navigation')
+    expect(saved.hours24).toBe(false)
+  })
+
   it('come back as they were', async () => {
     vi.stubGlobal(
       'localStorage',

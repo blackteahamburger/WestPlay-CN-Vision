@@ -52,7 +52,7 @@ impl Touch {
         if self.phase == Phase::Cancel {
             return Some((0.0, 0.0));
         }
-        let x = (self.x * width as f32 - page.left as f32) / page.width.max(1) as f32;
+        let x = (self.x * width as f32 - page.left as f32) / page.columns.max(1) as f32;
         let y = (self.y * height as f32 - page.top as f32) / page.rows.max(1) as f32;
         if self.phase == Phase::Down && !((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y)) {
             return None;
@@ -802,7 +802,7 @@ mod tests {
 
     #[test]
     fn touches_follow_a_page_within_a_squeezed_frame() {
-        let page = westplay_shared::PagePlace { left: 100, top: 50, width: 600, rows: 300, height: 450 };
+        let page = westplay_shared::PagePlace { left: 100, top: 50, width: 600, columns: 600, rows: 300, height: 450 };
         let mut touch = Touch { session: 1, phase: Phase::Down, x: 0.4, y: 0.4 };
         assert_eq!(touch.on_page(1000, 500, page), Some((0.5, 0.5)));
         touch.x = 0.05;

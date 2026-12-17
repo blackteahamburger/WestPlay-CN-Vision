@@ -6,7 +6,7 @@
 //! top, YouTube's player under it while it plays), make up the frame that is captured.
 
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, mpsc};
@@ -26,7 +26,6 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2EnvironmentOptions, ICoreWebView2Settings2, ICoreWebView2Settings5, ICoreWebView2Settings6,
 };
 use webview2_com::{
-    ExecuteScriptCompletedHandler,
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoTaskMemPWSTR, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2CompositionControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     DocumentTitleChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
@@ -552,14 +551,15 @@ impl Stage {
     }
 
     /// Lays what's on the frame out where `place` has it (`westplay_shared::page_place`): `place.width` wide and
-    /// `place.height` tall, on the frame's `place.rows` rows from its `place.left` and `place.top`, squeezed into
+    /// `place.height` tall, on the frame's `place.columns × place.rows` from its `place.left` and `place.top`, squeezed into
     /// them: a screen the game shows the frame on in another shape stretches it back, and a bus's Gps part shows only
     /// its glass's part of the frame. The WebViews on it are sized by their owners.
     pub fn set_page_place(&self, place: westplay_shared::PagePlace) -> windows::core::Result<()> {
         let (width, height) = (place.width.max(1), place.height.max(1));
         self.page.SetSize(Vector2 { X: width as f32, Y: height as f32 })?;
         let squeeze = place.rows as f32 / height as f32;
-        self.page.SetScale(windows_numerics::Vector3 { X: 1.0, Y: squeeze, Z: 1.0 })?;
+        let stretch = place.columns as f32 / width as f32;
+        self.page.SetScale(windows_numerics::Vector3 { X: stretch, Y: squeeze, Z: 1.0 })?;
         self.page.SetOffset(windows_numerics::Vector3 { X: place.left as f32, Y: place.top as f32, Z: 0.0 })?;
         self.page_size.set((width, height));
         Ok(())

@@ -3027,6 +3027,62 @@ mod tests {
         safari.close(&stage);
     }
 
+    #[test]
+    #[ignore = "runs WebView2"]
+    fn phone_pages_project_browser_content_at_both_aspects() {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
+        let root = std::env::temp_dir().join(format!("westplay-safari-phones-{}", std::process::id()));
+        let site = root.join("site");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(
+            site.join("dark.html"),
+            "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>dark</title>\
+             <body style='margin:0;background:#0f0f0f'><div style='width:100px;height:100px;background:#f00'></div>\
+             <div style='height:3000px'></div>",
+        )
+        .unwrap();
+        let (fw, fh) = (1280u32, 720u32);
+        let stage = Stage::new(fw, fh).unwrap();
+        let mut safari = Safari::start(fw, fh, &root.join("profile"), &root.join("tabs"), Vec::new()).unwrap();
+        safari.test_site = Some(site.clone());
+        // The tab and the cabin share a single phone projection. Check the physical
+        // aspect of the page's 100 CSS pixel square after the game displays the frame.
+        for (width, height) in [(9, 19), (19, 9)] {
+            let place = westplay_shared::receiver::Receiver::new(width, height, false).unwrap().place();
+            stage.set_page_place(place).unwrap();
+            let tab = 1;
+            let show = Command::Show {
+                tab, url: "https://westplay.safari-test/dark.html".into(),
+                x: 114.0, y: 160.0, width: place.width - 124, height: place.height - 170,
+                zoom: 1.3, covers: vec![], dark: Some(true), radius: 30.0, language: None,
+            };
+            safari.command(&stage, &show).unwrap();
+            for _ in 0..12 {
+                pump(0.25);
+                safari.take_reports(&stage);
+            }
+            let (w, _, px) = grab(&stage);
+            let mut bounds = (fw, fh, 0, 0);
+            for (i, rgba) in px.chunks_exact(4).enumerate() {
+                if rgba[2] > 200 && rgba[1] < 60 && rgba[0] < 60 {
+                    let (x, y) = (i as u32 % w, i as u32 / w);
+                    bounds = (bounds.0.min(x), bounds.1.min(y), bounds.2.max(x + 1), bounds.3.max(y + 1));
+                }
+            }
+            let (l, t, r, b) = bounds;
+            assert!(l < r && t < b, "missing square in {place:?}");
+            let x = |n: u32| (n as f32 * place.width as f32 / fw as f32).round() as u32;
+            let y = |n: u32| (n as f32 * place.height as f32 / fh as f32).round() as u32;
+            let side = (100.0 * safari.page_zoom(tab).unwrap()).round() as u32;
+            assert!(x(l).abs_diff(114) <= 2 && y(t).abs_diff(160) <= 2, "{place:?} {bounds:?}");
+            assert!(x(r - l).abs_diff(side) <= 2 && y(b - t).abs_diff(side) <= 2, "{place:?} {bounds:?}");
+            safari.command(&stage, &Command::Hide { tab: None }).unwrap();
+        }
+        safari.close(&stage);
+    }
+
     /// m.youtube.com follows the cab as it turns dark and light again (owner 2026-11-09: "theme switching doesn't
     /// work"): it keeps the appearance it was last shown in in its PREF cookie, the page it's loaded again with drawn
     /// by it (dark, light asked), the one after that light.

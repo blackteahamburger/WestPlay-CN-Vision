@@ -4,7 +4,7 @@
   {
    "file": "assets/companion-BB_QWF30.js",
    "sha256_vendor": "caa2412d1835c70fa611cd14dc078d7e3ce9b2a3eb7655faef2cb46604da2c34",
-   "sha256_patched": "23d4de07bcfadb5d61a180996d8fa993efadc8b32788062599afc7ef695b823d",
+   "sha256_patched": "acc585de52e2fbce7fc7d8ac2a323310d1367ab87e7d61da336ccaa92ab21792",
    "patches": [
     {
      "at": 5259,
@@ -484,7 +484,7 @@
     {
      "at": 857545,
      "old": "",
-     "new": "s)(X,{title:`屏幕显示`,place:6,children:[(0,R.jsx)(Z,{title:`优先显示在平板`,detail:`WestPlay 优先显示在平板上，即使卡车自己的屏幕也显示它。`,accessory:(0,R.jsx)(ar,{on:t.settings?.screen?.tabletFirst??!0,label:`优先显示在平板`,change:e=>t.update&&t.update({...t.settings,screen:{...t.settings.screen,tabletFirst:e}})})}),(0,R.jsx)(Z,{title:`网页远程`,detail:`同一网络下的手机或平板，用浏览器打开 WestPlay。`,accessory:(0,R.jsx)(ar,{on:t.settings?.mobileWebUi??!1,label:`网页远程`,change:e=>t.update&&t.update({...t.settings,mobileWebUi:e})})}),(0,R.jsx)(Qa,{status:e,on:t.settings?.mobileWebUi??!1})]}),(0,R.jsx"
+     "new": "s)(X,{title:`屏幕显示`,place:6,children:[(0,R.jsx)(Z,{title:`优先显示在平板`,detail:`WestPlay 优先显示在平板上，即使卡车自己的屏幕也显示它。`,accessory:(0,R.jsx)(ar,{on:t.settings?.screen?.tabletFirst??!1,label:`优先显示在平板`,change:e=>t.update&&t.update({...t.settings,screen:{...t.settings.screen,tabletFirst:e}})})}),(0,R.jsx)(Z,{title:`网页远程`,detail:`同一网络下的手机或平板，用浏览器打开 WestPlay。`,accessory:(0,R.jsx)(ar,{on:t.settings?.mobileWebUi??!1,label:`网页远程`,change:e=>t.update&&t.update({...t.settings,mobileWebUi:e})})}),(0,R.jsx)(Qa,{status:e,on:t.settings?.mobileWebUi??!1})]}),(0,R.jsx"
     },
     {
      "at": 880506,

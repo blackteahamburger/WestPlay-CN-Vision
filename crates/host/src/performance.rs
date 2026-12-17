@@ -838,8 +838,9 @@ mod tests {
             serde_json::from_str(r#"{"frames":580,"slow":12,"screens":{"home":3,"maps":7}}"#).unwrap();
         assert_eq!(
             with_page(&line, Some(&report), 10.0),
-            "the time, the page drew 58 frames a second (12 of them late, 50 ms or more), showing maps 7 s, home 3 s, \
-             30 frames a second sent"
+            "the time, the page drew 58 frames a second (12 of them late, 50 ms or more); \
+             gaps 0.0 ms mean, 0.0 at the middle, 0.0 at the 95th, 0.0 worst; \
+             paced the display's fps, 0 skipped, showing maps 7 s, home 3 s, 30 frames a second sent"
         );
         assert_eq!(with_page(&line, None, 10.0), "the time, 30 frames a second sent");
     }
