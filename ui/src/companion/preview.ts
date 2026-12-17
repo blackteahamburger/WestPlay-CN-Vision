@@ -80,12 +80,14 @@ let settings: Settings = {
     brightnessDown: { key: 0x34, withInteractionKey: true },
     brightnessUp: { key: 0x35, withInteractionKey: true },
   },
-  screen: { truckStrip: 'auto' },
+  screen: { truckStrip: 'auto', refreshRate: '60', tabletFirst: false, cluster: false },
   look: { wallpaper: null, iconSet: null, iconStyle: 'auto' },
-  graphics: { gpu: null },
-  sound: { equalizer: { bass: 0, mid: 0, treble: 0 }, custom: false, coach: 'driver' },
+  graphics: { gpu: null, frameRate: '60' },
+  sound: { equalizer: { bass: 0, mid: 0, treble: 0 }, custom: false, coach: 'driver', spatial: true },
   map: { buildings: true, roads: true, fast: false },
   language: null,
+  window: { startMinimised: false, tray: false },
+  mobileWebUi: false,
 }
 
 // The player's own, made up from WestPlay's files (the preview's address: `FILES_BASE` is `/` here).

@@ -1,6 +1,34 @@
 /* The companion's window: the onboarding's dark room (room/room.css), past the onboarding the room it ends
    in. One look, dark: a cab at night. */
 
+.cp-caption {
+  position: fixed;
+  inset: 0 0 auto;
+  display: flex;
+  z-index: 1000;
+}
+
+.cp-drag {
+  flex: 1;
+}
+
+.cp-caption button {
+  width: 44px;
+  height: 32px;
+  font-size: 20px;
+  color: white;
+  background: transparent;
+  border: none;
+}
+
+.cp-caption button:hover {
+  background: var(--apple-fill-secondary);
+}
+
+.cp-caption button:last-child:hover {
+  background: var(--apple-red);
+}
+
 /* ---------- The page's ground (what the stock look's reset gave) ---------- */
 
 *,

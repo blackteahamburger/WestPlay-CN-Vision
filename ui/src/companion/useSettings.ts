@@ -17,6 +17,9 @@ export interface Settings {
   keybinds: Record<KeybindId, Binding>
   screen: {
     truckStrip: TruckStrip
+    refreshRate: '30' | '60' | 'display'
+    tabletFirst: boolean
+    cluster: boolean
   }
   /** How the screen looks (Customize): a wallpaper's id and one of the player's icon sets, by name; `null`:
    * none chosen (the cab's default wallpaper, WestPlay's own icons). */
@@ -30,6 +33,7 @@ export interface Settings {
    * WestPlay picks (the game's). */
   graphics: {
     gpu: string | null
+    frameRate: '30' | '60' | 'display'
   }
   /** The cab's sound: its Equalizer (the cab's own Settings) and which of a coach's speakers play (here, never in
    * the cab). */
@@ -37,6 +41,7 @@ export interface Settings {
     equalizer: Equalizer
     custom: boolean
     coach: CoachSpeakers
+    spatial: boolean
   }
   /** The cab's map: whether its buildings rise from it, and its bridges and ramps; and whether the maps are
    * prepared faster (every processor thread, up to 80% of the memory). */
@@ -47,6 +52,8 @@ export interface Settings {
   }
   /** The language WestPlay speaks in the cab and here: one of the game's (`de_de`), or `null`: the game's. */
   language: string | null
+  window: { startMinimised: boolean; tray: boolean }
+  mobileWebUi: boolean
 }
 
 /** Mirrors `westplay_host::settings::CoachSpeakers`: a coach plays through its driver's pair, or through every

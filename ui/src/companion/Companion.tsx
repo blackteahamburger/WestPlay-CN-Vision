@@ -1,6 +1,6 @@
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type SignedIn, useAskOnce, useSignedIn } from './accounts'
-import { appVersion, call, PREVIEW_TUTORIAL } from './bridge'
+import { appVersion, call, IN_APP, PREVIEW_TUTORIAL } from './bridge'
 import { Onboarding } from './onboarding/Onboarding'
 import { chosenLanguage, percent, type Words, wordsFor } from './onboarding/words'
 import { About } from './pages/About'
@@ -22,23 +22,53 @@ import { FinishUpdate, UpdateSheet } from './pages/UpdateSheet'
 import { GameStoppedSheet } from './pages/GameStoppedSheet'
 import { useGameStopped } from './gameStopped'
 import { type CompanionWords, companionWords, type SectionId } from './pages/words'
-import { WindowControls } from './WindowControls'
 import { RoomText, n, WordsContext } from './room/room'
 import './room/room.css'
 import { GLOW, type Screen, ScreenContext } from './room/screen'
 import { type Banner, GlassCursor, type Pose, TruckScreen } from './room/TruckScreen'
 import { useDemo } from './room/useDemo'
 import './companion.css'
-// 窗口按钮的样式（.wc 胶囊）：3.0 的值，见该文件顶部。
-import './titlebar.css'
-// 点击动效：3.0 的 Apple 弹簧曲线 --ease，和几条 :active。
-import './motion.css'
 import { defaultMapAddress, GAME_KINDS, GAME_SHORT_NAMES, type GameCheck, type SetupState, setupState } from './setup'
 import { FILES_BASE, useCustomizations } from './customize'
 import { type Offer, useUpdateOffer } from './update'
 import { type HostStatus, openSocial, type Social, useHostStatus } from './useHostStatus'
 import { useKeyName } from './keys'
 import { DEFAULT_KEY, type SettingsState, useSettings } from './useSettings'
+
+// Native development builds run this page without a system title bar.
+function WindowControls({ cw }: { cw: CompanionWords }) {
+  const { trayOpen, trayQuit } = cw
+  useEffect(() => {
+    void call('set_tray_words', { open: trayOpen, quit: trayQuit }).catch(() => {})
+  }, [trayOpen, trayQuit])
+
+  return (
+    <div className="cp-caption">
+      <div
+        className="cp-drag"
+        onMouseDown={(event) => {
+          if (event.button === 0) void call('window_drag').catch(() => {})
+        }}
+      />
+      <button
+        type="button"
+        aria-label={cw.window.minimise}
+        title={cw.window.minimise}
+        onClick={() => void call('window_minimise').catch(() => {})}
+      >
+        −
+      </button>
+      <button
+        type="button"
+        aria-label={cw.window.close}
+        title={cw.window.close}
+        onClick={() => void call('window_close').catch(() => {})}
+      >
+        ×
+      </button>
+    </div>
+  )
+}
 
 /**
  * The companion window: its onboarding on the first run (until it's gone through), then the room it ends in.
@@ -310,7 +340,7 @@ function Room({
       style={{ '--section-glow': SECTION_GLOW[section] } as CSSProperties}
       onPointerMove={tilt}
     >
-      <WindowControls cw={cw} />
+      {IN_APP && <WindowControls cw={cw} />}
       <TruckScreen frame={demo.frame} ready={demo.ready} pose={pose} glow={glow} banner={banner} scanning={scanning}>
         <GlassCursor
           x={cursor?.x ?? 640}
