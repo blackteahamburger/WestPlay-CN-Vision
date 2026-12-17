@@ -115,7 +115,7 @@ describe('the keys the composition takes', () => {
     expect(pinyinKey('a')).toBe('a')
     expect(pinyinKey('N')).toBe('n')
     expect(pinyinKey("'")).toBe("'")
-    // Not pinyin: a digit, a symbol, a letter of another alphabet (a Turkish ı, a Chinese character).
+    // Not pinyin: a digit, a symbol, letters outside the pinyin alphabet.
     expect(pinyinKey('1')).toBeNull()
     expect(pinyinKey('!')).toBeNull()
     expect(pinyinKey('ı')).toBeNull()

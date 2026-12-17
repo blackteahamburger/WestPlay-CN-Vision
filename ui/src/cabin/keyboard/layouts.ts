@@ -3,13 +3,10 @@ import { hangulDeleted, hangulTyped } from './hangul'
 import { kanaTyped } from './kana'
 
 /**
- * The keyboard's keys, as on the iPhone: each of the game's languages gets its own letters (German's QWERTZ,
- * French's AZERTY, Russian's ЙЦУКЕН, Korean's two-set…), every keyboard the same number and symbol layers.
- * Letters are written lowercase; shift makes them capitals by their language's rules (Turkish i and ı are İ and
- * I), or, where a script has no capitals, its other letters (Georgian's, Korean's doubled consonants). Korean's
- * letters join into syllables as they're typed, and Japanese is typed in romaji, which turns to kana as it
- * goes (as iOS's Romaji keyboard does, without its kanji); Chinese's pinyin needs a dictionary to become
- * characters, so Chinese types Latin letters, as Vietnamese does without Telex's tone marks.
+ * Each supported keyboard has its own letters (German QWERTZ, French AZERTY, Russian ЙЦУКЕН…).
+ * All use the same number and symbol layers. Shift shows capitals or an alternate set of letters.
+ * Korean letters join into syllables, Japanese romaji turns into kana and Chinese pinyin offers
+ * dictionary candidates. Languages without a dedicated keyboard use English QWERTY.
  */
 
 /** A keyboard, by the letters it has. zh is the cabin's own Chinese input method's keyboard (plain QWERTY,
@@ -134,7 +131,14 @@ const BY_LANGUAGE: Record<string, Language> = {
  * Portuguese, Polish, Romanian, the Baltic languages, Canada's French, Vietnamese), or the cabin's Chinese
  * input method (zh, for the game's Chinese). */
 export function keyboardLanguage(language: CabinLanguage): Language {
-  return BY_LANGUAGE[language] ?? BY_LANGUAGE[language.slice(0, 2)] ?? 'en'
+  const code = language.toLowerCase().replaceAll('-', '_')
+  const key = Object.hasOwn(BY_LANGUAGE, code) ? code : code.split('_')[0]
+  return Object.hasOwn(BY_LANGUAGE, key) ? BY_LANGUAGE[key] : 'en'
+}
+
+/** Read the selected locale before missing translations fall back to English. */
+export function cabinKeyboard(chosen: string | null, game: string | null): Language {
+  return keyboardLanguage(chosen ?? game ?? '')
 }
 
 /** Which set of keys shows. */
@@ -190,24 +194,8 @@ export function capital(char: string, language: Language): string {
   return char.toLocaleUpperCase(locale)
 }
 
-/** The languages the globe key takes the keyboard round: Chinese (the input method) → English → Turkish, the
- * owner's order (2026-11-02). */
-export const KEYBOARD_LANGUAGES: readonly Language[] = ['zh', 'en', 'tr']
-
-/**
- * The next language the globe key takes the keyboard to. From the cabin's own Chinese input method's keyboard
- * one press gets plain English — the way out of the input method — and three come back to Chinese.
- */
-export function nextLanguage(language: Language): Language {
-  const at = KEYBOARD_LANGUAGES.indexOf(language)
-  return KEYBOARD_LANGUAGES[(at + 1) % KEYBOARD_LANGUAGES.length] ?? 'en'
-}
-
-/** The other keyboard, for the globe key: the cabin's Chinese input method and its two neighbours cycle
- * zh → en → tr → zh (the owner's order, 2026-11-02: English one press from Chinese is the way out of the input
- * method); every other language toggles between its own keyboard and English. */
+/** The globe key toggles between the cabin's keyboard (including Chinese pinyin) and English. */
 export function otherLanguage(language: Language, own: Language): Language {
-  if (own === 'zh' || own === 'tr') return nextLanguage(language)
   return language === own ? 'en' : own
 }
 

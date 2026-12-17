@@ -67,6 +67,7 @@ import {
   receivePlayback as receiveYouTubeMusicPlayback,
   receiveState as receiveYouTubeMusicState,
 } from '../apps/youtubeMusic/youtubeMusic'
+import { cabinKeyboard } from '../keyboard/layouts'
 import { useKeyboard } from '../keyboard/store'
 import { receiveMapFolder } from '../maps/mapData'
 import { receiveDetours, receiveFollowed, receiveRouteAnswer, receiveRoutes } from '../maps/routeChange'
@@ -641,6 +642,13 @@ export const useLive = create<LiveState>()(() => ({
   cursorByHost: false,
   trafficLight: null,
 }))
+
+// Respond synchronously, including when a physical keystroke arrives in the same batch as a settings change.
+useLive.subscribe((state, previous) => {
+  if (state.chosenLanguage !== previous.chosenLanguage || state.gameLanguage !== previous.gameLanguage) {
+    useKeyboard.getState().setLanguage(cabinKeyboard(state.chosenLanguage, state.gameLanguage))
+  }
+})
 
 /** Plain browser previews have no game to report the screen: `?layout=scania-2025` stands in for it. */
 /** In a browser, `?truck=scania.s_2016` drives that truck (its screen profile). */

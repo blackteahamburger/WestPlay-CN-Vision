@@ -1,9 +1,8 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SafariList, SafariTabState } from '../../../shared/host'
 import { TextField } from '../../keyboard/TextField'
-import { keyboardLanguage } from '../../keyboard/layouts'
 import { type Typing, useKeyboard } from '../../keyboard/store'
-import { useLanguage, useText } from '../../state/text'
+import { useText } from '../../state/text'
 import { engineName, shownAddress, siteOf } from './address'
 import {
   BackGlyph,
@@ -549,14 +548,13 @@ function ErrorPage({ tab, reason }: { tab: Tab; reason: string }) {
 /** The field pressed in the page, typed into by the cab's keyboard (and the player's own): what it types is told
  * the host as keys, against what the field held as it was pressed (a password's as dots). */
 function WebField({ tab, page }: { tab: number; page: SafariTabState | undefined }) {
-  const language = keyboardLanguage(useLanguage())
   const field = page?.field
   // A field pressed anew (`n`) is typed into anew, from its text as the page said it then.
   const pressed = field ? `${field.kind}:${field.n ?? 0}` : null
-  const latest = useRef({ field, language })
-  latest.current = { field, language }
+  const latest = useRef(field)
+  latest.current = field
   useEffect(() => {
-    const { field, language } = latest.current
+    const field = latest.current
     if (!pressed || !field) return
     let mirror = field.value
     const typing: Typing = {
@@ -569,7 +567,7 @@ function WebField({ tab, page }: { tab: number; page: SafariTabState | undefined
       },
       submit: () => send({ action: 'key', key: 'enter' }),
     }
-    useKeyboard.getState().attach(typing, language)
+    useKeyboard.getState().attach(typing)
     return () => useKeyboard.getState().detach(typing.id)
   }, [tab, pressed])
   return null

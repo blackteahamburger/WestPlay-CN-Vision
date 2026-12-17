@@ -46,6 +46,7 @@ async function keyboard({ host = false, table: offered = table } = {}) {
     vi.fn(async () => ({ ok: true, json: async () => offered })),
   )
   const { useKeyboard } = await import('./store')
+  useKeyboard.getState().setLanguage('zh')
   // The table is fetched the first time Chinese is composed: wait for it before picking candidates.
   const settled = () => vi.waitFor(() => expect(useKeyboard.getState().table).toBeTruthy())
   return { useKeyboard, posted, settled }
@@ -57,7 +58,7 @@ describe("the cabin's own Chinese input method", () => {
   it('composes pinyin on the cabin keyboard, and writes the word the space bar picks', async () => {
     const { useKeyboard, settled } = await keyboard()
     const field = cabinField()
-    useKeyboard.getState().attach(field, 'zh')
+    useKeyboard.getState().attach(field)
     for (const letter of 'nihao') useKeyboard.getState().press(char(letter))
 
     // The letters are the composition's, not the field's, and the bar reads them syllable by syllable.
@@ -74,7 +75,7 @@ describe("the cabin's own Chinese input method", () => {
   it('writes one character at a time when the candidates are picked by hand', async () => {
     const { useKeyboard, settled } = await keyboard()
     const field = cabinField()
-    useKeyboard.getState().attach(field, 'zh')
+    useKeyboard.getState().attach(field)
     for (const letter of 'nihao') useKeyboard.getState().press(char(letter))
     await settled()
 
@@ -93,7 +94,7 @@ describe("the cabin's own Chinese input method", () => {
     const long: Table = { chars: { a: '一二三四五六七八九十甲乙丙丁' }, words: {} }
     const { useKeyboard, settled } = await keyboard({ table: long })
     const field = cabinField()
-    useKeyboard.getState().attach(field, 'zh')
+    useKeyboard.getState().attach(field)
     useKeyboard.getState().press(char('a'))
     await settled()
     expect(useKeyboard.getState().page).toBe(0)
@@ -133,7 +134,7 @@ describe("the cabin's own Chinese input method", () => {
     const inserted: string[] = []
     const field = { ...pageField(), insert: (text: string) => inserted.push(text) }
     const { useKeyboard, settled } = await keyboard()
-    useKeyboard.getState().attach(field, 'zh')
+    useKeyboard.getState().attach(field)
     for (const letter of 'nihao') useKeyboard.getState().press(char(letter))
     await settled()
 
@@ -146,7 +147,7 @@ describe("the cabin's own Chinese input method", () => {
   it("composes what the player's own keyboard types, and none of it reaches the field yet", async () => {
     const { useKeyboard, settled } = await keyboard()
     const field = cabinField()
-    useKeyboard.getState().attach(field, 'zh')
+    useKeyboard.getState().attach(field)
     useKeyboard.getState().typed({ text: 'ni' })
     useKeyboard.getState().typed({ text: 'h' })
     useKeyboard.getState().typed({ text: 'ao' })
@@ -163,10 +164,43 @@ describe("the cabin's own Chinese input method", () => {
     expect(field.submit).toHaveBeenCalled()
   })
 
+  it('uses physical space and digit keys to select from the visible IME page', async () => {
+    const { useKeyboard, settled } = await keyboard({
+      table: { ...table, chars: { ...table.chars, a: '一二三四五六七八九十甲乙' } },
+    })
+    const field = cabinField()
+    const { attach, typed, turnPage } = useKeyboard.getState()
+    attach(field)
+    typed({ text: 'nihao' })
+    await settled()
+    typed({ text: ' ' })
+    expect(field.text.value).toBe('你好')
+    typed({ text: 'a' })
+    turnPage(1)
+    typed({ text: '2' })
+    expect(field.text.value).toBe('你好甲')
+    typed({ text: ' 123' })
+    expect(field.text.value).toBe('你好甲 123')
+  })
+
+  it('recovers on the next letter when the first dictionary request fails', async () => {
+    const { useKeyboard, settled } = await keyboard()
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('interrupted'))
+    const field = cabinField()
+    const { attach, typed } = useKeyboard.getState()
+    attach(field)
+    typed({ text: 'n' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    typed({ text: 'i' })
+    await settled()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(useKeyboard.getState().composing).toBe('ni')
+  })
+
   it('puts the composition away with escape, and writes nothing', async () => {
     const { useKeyboard } = await keyboard()
     const field = cabinField()
-    useKeyboard.getState().attach(field, 'zh')
+    useKeyboard.getState().attach(field)
     for (const letter of 'ni') useKeyboard.getState().press(char(letter))
     expect(useKeyboard.getState().composing).toBe('ni')
     useKeyboard.getState().typed({ key: 'escape' })
@@ -178,21 +212,20 @@ describe("the cabin's own Chinese input method", () => {
   it("tells the host to keep the player's keys out of a web page's field while it composes", async () => {
     const { useKeyboard, posted } = await keyboard({ host: true })
     const field = pageField()
-    useKeyboard.getState().attach(field, 'zh')
+    useKeyboard.getState().attach(field)
     expect(posted).toContainEqual({ type: 'ime', on: true })
 
-    // Another language: the page's field takes the player's own keys again (its letters are the page's). The
-    // globe key takes the keyboard round every language (Chinese → English → Turkish), so English is one
-    // press on from Chinese — the way out of the input method — and three presses come back to it.
+    // English passes physical keys to the page. The next press restores pinyin and its host interception.
     useKeyboard.getState().press({ kind: 'globe' })
     expect(useKeyboard.getState().keys.language).toBe('en')
     expect(posted).toContainEqual({ type: 'ime', on: false })
     useKeyboard.getState().press({ kind: 'globe' })
-    expect(useKeyboard.getState().keys.language).toBe('tr')
-    useKeyboard.getState().press({ kind: 'globe' })
     expect(useKeyboard.getState().keys.language).toBe('zh')
-    expect(posted).toContainEqual({ type: 'ime', on: true })
-    useKeyboard.getState().press({ kind: 'globe' })
+    expect(posted.filter((message) => (message as { type: string }).type === 'ime')).toEqual([
+      { type: 'ime', on: true },
+      { type: 'ime', on: false },
+      { type: 'ime', on: true },
+    ])
     useKeyboard.getState().press({ kind: 'globe' })
     useKeyboard.getState().typed({ text: 'a' })
     // Nothing is composed for a page's field outside Chinese: the page has the letter already.
@@ -200,10 +233,34 @@ describe("the cabin's own Chinese input method", () => {
     expect(field.text.value).toBe('')
   })
 
+  it('leaves pinyin on a focused page without swallowing or duplicating hardware text', async () => {
+    const { useKeyboard, posted } = await keyboard({ host: true })
+    const field = pageField()
+    const { setLanguage, attach, typed, press } = useKeyboard.getState()
+    attach(field)
+    typed({ text: 'ni' })
+    expect(useKeyboard.getState().composing).toBe('ni')
+    setLanguage('de')
+    expect(field.text.value).toBe('ni')
+    expect(useKeyboard.getState()).toMatchObject({ composing: '', page: 0, flash: null })
+    typed({ text: 'ö' })
+    expect(useKeyboard.getState().flash?.char).toBe('ö')
+    expect(field.text.value).toBe('ni')
+    press(char('ä'))
+    expect(field.text.value).toBe('niä')
+    setLanguage('zh')
+    expect(posted.filter((message) => (message as { type: string }).type === 'ime')).toEqual([
+      { type: 'ime', on: true },
+      { type: 'ime', on: false },
+      { type: 'ime', on: true },
+    ])
+  })
+
   it('leaves the other languages as they were', async () => {
     const { useKeyboard } = await keyboard()
     const field = cabinField()
-    useKeyboard.getState().attach(field, 'en')
+    useKeyboard.getState().setLanguage('en')
+    useKeyboard.getState().attach(field)
     useKeyboard.getState().press(char('a'))
     expect(field.text.value).toBe('a')
     expect(useKeyboard.getState().composing).toBe('')

@@ -35,13 +35,17 @@ const MOST_SYLLABLE = 6
 
 let fetched: Promise<Table> | null = null
 
-/** The table, fetched once. A failure is kept as a failure: the keyboard then commits what was typed as it
- * stands, rather than offering candidates it doesn't have. */
+/** Share in-flight requests and the first successful table. A later letter can retry an interrupted load. */
 export function loadTable(): Promise<Table> {
-  fetched ??= fetch(TABLE_URL).then((answer) => {
-    if (!answer.ok) throw new Error(`${TABLE_URL}: ${answer.status}`)
-    return answer.json() as Promise<Table>
-  })
+  fetched ??= fetch(TABLE_URL)
+    .then((answer) => {
+      if (!answer.ok) throw new Error(`${TABLE_URL}: ${answer.status}`)
+      return answer.json() as Promise<Table>
+    })
+    .catch((error: unknown) => {
+      fetched = null
+      throw error
+    })
   return fetched
 }
 

@@ -23,6 +23,41 @@ afterEach(() => {
 })
 
 describe('connectHost', () => {
+  it('switches the active keyboard immediately when the selected or automatic locale changes', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost } = await import('./store')
+    const { useKeyboard } = await import('../keyboard/store')
+    const disconnect = connectHost()
+    try {
+      const choose = (language: string | null) => webview.send({ type: 'settings', truckStrip: 'auto', language })
+      const keys = () => useKeyboard.getState().keys
+      const input = { id: 'search', returnKind: 'search' as const, read: () => '', write: vi.fn(), submit: vi.fn() }
+      webview.send({ type: 'mapBlock', hvt: false, language: 'fr_fr' })
+      useKeyboard.getState().attach(input)
+      expect(keys()).toMatchObject({ own: 'fr', language: 'fr' })
+      useKeyboard.getState().press({ kind: 'globe' })
+      expect(keys().language).toBe('en')
+      choose('zh_tw')
+      expect(keys()).toMatchObject({ own: 'zh', language: 'zh' })
+      webview.send({ type: 'mapBlock', hvt: false, language: 'de_de' })
+      expect(keys().language).toBe('zh')
+      choose(null)
+      expect(keys()).toMatchObject({ own: 'de', language: 'de' })
+      useKeyboard.getState().press({ kind: 'globe' })
+      expect(keys()).toMatchObject({ own: 'de', language: 'en' })
+      choose('en_us')
+      expect(keys()).toMatchObject({ own: 'en', language: 'en' })
+      choose('fr_fr')
+      expect(keys()).toMatchObject({ own: 'fr', language: 'en' })
+      webview.send({ type: 'typed', events: [{ text: 'É' }] })
+      expect(input.write).toHaveBeenCalledWith('É')
+      expect(useKeyboard.getState().field).toBe(input)
+    } finally {
+      disconnect()
+    }
+  })
+
   it('tells the host whether WestPlay is open, and opens or closes it when the host asks', async () => {
     const webview = fakeWebView()
     vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
@@ -287,7 +322,7 @@ describe('connectHost', () => {
       write: (t: string) => (text = t),
       submit: () => {},
     }
-    useKeyboard.getState().attach(field, 'en')
+    useKeyboard.getState().attach(field)
     expect(selections().at(-1)).toEqual({ type: 'typing', selection: useKeyboard.getState().selection })
     webview.send({ type: 'typed', events: [{ text: 'Bari' }, { key: 'backspace' }] })
     expect(text).toBe('Bar')

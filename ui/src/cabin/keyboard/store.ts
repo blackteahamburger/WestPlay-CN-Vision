@@ -38,8 +38,8 @@ interface KeyboardStore {
    * keyboard types only into a field selected while the truck stood still (the game plugin decides). */
   selection: number
   keys: KeyboardState
-  /** The language the player switched the keyboard to (the globe key), for the rest of the session. */
-  chosen: Language | null
+  /** Remember the globe selection separately for each keyboard pair during this session. */
+  chosen: Partial<Record<Language, Language>>
   /** Whether the player's own keyboard types into the field (the host says). */
   physical: TypingState
   /** The last character typed on the player's own keyboard, for its key to light up (a new `id` each). */
@@ -55,9 +55,9 @@ interface KeyboardStore {
   page: number
   /** The next (`+1`) or previous (`-1`) page of candidates, round the ends. */
   turnPage(by: number): void
-  /** Starts typing into `field` (selecting it): the keyboard comes up, in `language` (the game's own keyboard)
-   * unless the player switched it. */
-  attach(field: Typing, language: Language): void
+  /** Change the keyboards available to an already selected field without reselecting it. */
+  setLanguage(language: Language): void
+  attach(field: Typing): void
   /** Stops typing into the field `id`, if the keyboard types into it: the keyboard goes away. */
   detach(id: string): void
   /** A key of the keyboard, pressed at `at` (ms). */
@@ -69,6 +69,7 @@ interface KeyboardStore {
   choose(index: number): void
 }
 
+const FLASH_MS = 180
 let selections = 0
 // The fetch of the pinyin table, once (null: not started; a rejection leaves it null to try again).
 let fetching: Promise<unknown> | null = null
@@ -123,9 +124,19 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
     set({ composing: buffer.slice(0, MOST_COMPOSED), page: 0 })
   }
 
+  // Typed events carry text but no key-up. Always retire the bubble, including
+  // when animations are disabled or a field disappears before the next key.
+  let flashTimer: ReturnType<typeof setTimeout> | undefined
+  let flashId = 0
+  const clearFlash = () => {
+    clearTimeout(flashTimer)
+    if (get().flash) set({ flash: null })
+  }
   const flashLast = (text: string) => {
-    const { flash } = get()
-    if (text) set({ flash: { char: text.slice(-1), id: (flash?.id ?? 0) + 1 } })
+    if (!text) return
+    clearTimeout(flashTimer)
+    flashTimer = setTimeout(clearFlash, FLASH_MS)
+    set({ flash: { char: text.slice(-1), id: ++flashId } })
   }
 
   /** Writes `text` into the field whole (the cabin's own fields take it that way). */
@@ -232,10 +243,10 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
     const away = outcome.hide || outcome.submit
     set({
       keys: outcome.state,
-      chosen: key.kind === 'globe' ? outcome.state.language : get().chosen,
+      ...(key.kind === 'globe' ? { chosen: { ...get().chosen, [keys.own]: outcome.state.language } } : {}),
       field: away ? null : field,
       selection: away ? 0 : get().selection,
-      ...(key.kind === 'globe' ? { composing: '', page: 0 } : {}),
+      ...(away || key.kind === 'globe' ? { composing: '', page: 0 } : {}),
     })
     if (outcome.text !== before) field.write(outcome.text)
     if (outcome.submit) field.submit()
@@ -246,7 +257,7 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
     field: null,
     selection: 0,
     keys: initialKeyboard('en'),
-    chosen: null,
+    chosen: {},
     physical: 'off',
     flash: null,
     composing: '',
@@ -257,15 +268,29 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
       // Round the ends, as iOS's candidate pages do: pressing on past the last comes back to the first.
       set({ page: (((get().page + by) % pages) + pages) % pages })
     },
-    attach: (field, language) => {
-      const { field: current, chosen } = get()
+    setLanguage: (language) => {
+      if (get().keys.own === language) return
+      // Use the same raw-letter commit as the globe key, preserving the field and its caret.
+      if (get().composing) commitRaw()
+      clearFlash()
+      const start = get().chosen[language] ?? language
+      set({ keys: initialKeyboard(start, language), page: 0 })
+      if (get().field) {
+        tellHost()
+        markLanguage()
+      }
+    },
+    attach: (field) => {
+      const { field: current, keys } = get()
       // A newly selected field starts on the letters, in the player's language (or English, if they switched to
       // it); one selected again keeps the keyboard as it was. Either way it's a new selection, which the
       // player's own keyboard may type into.
       const selection = ++selections
-      const start = chosen === 'zh' || chosen === 'en' || chosen === language ? chosen : language
       if (current?.id === field.id) set({ field, selection })
-      else set({ field, selection, keys: initialKeyboard(start, language), composing: '', page: 0 })
+      else {
+        clearFlash()
+        set({ field, selection, keys: initialKeyboard(keys.language, keys.own), composing: '', page: 0 })
+      }
       tellHost()
       // Which language this field's keyboard came up in: Chinese is the input method's (pinyin.ts), anything
       // else types letters, so this line is what says whether the input method is the one in play.
@@ -274,6 +299,7 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
     detach: (id) => {
       if (get().field?.id === id) {
         // The keyboard goes with what was being composed: the letters were never the field's.
+        clearFlash()
         set({ field: null, selection: 0, composing: '', page: 0 })
         tellHost()
       }
@@ -281,6 +307,7 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
     press: (key, at = performance.now()) => {
       const { field, keys } = get()
       if (!field) return
+      clearFlash()
       if (keys.language === 'zh' && imePress(key)) {
         tellHost()
         return
@@ -291,6 +318,7 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
     typed: (event) => {
       const { field, keys } = get()
       if (!field) return
+      if (!('text' in event)) clearFlash()
       const chinese = keys.language === 'zh'
       // A field that takes the player's own keys itself (a web page's), with nothing composing pinyin here:
       // the page has the text already, so only the key lights up.
@@ -306,11 +334,15 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
           return
         }
         for (const char of event.text) {
-          const letter = pinyinKey(char)
-          if (letter) compose(get().composing + letter)
-          else {
-            commitRaw()
-            insert(char)
+          if (get().composing && (char === ' ' || digitChoice(char) !== null)) {
+            imePress(char === ' ' ? { kind: 'space' } : { kind: 'char', char })
+          } else {
+            const letter = pinyinKey(char)
+            if (letter) compose(get().composing + letter)
+            else {
+              commitRaw()
+              insert(char)
+            }
           }
         }
         tellHost()

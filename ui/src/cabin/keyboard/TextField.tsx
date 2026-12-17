@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { useLanguage, useText } from '../state/text'
-import { keyboardLanguage, type ReturnKind } from './layouts'
+import { useText } from '../state/text'
+import type { ReturnKind } from './layouts'
 import { type Typing, useKeyboard } from './store'
 
 interface TextFieldProps {
@@ -39,7 +39,6 @@ export function TextField({
 }: TextFieldProps) {
   const text = useText()
   const typing = useKeyboard((state) => state.field?.id === id)
-  const language = keyboardLanguage(useLanguage())
 
   // The newest props, for the keyboard to call; and the text as last written, so keys pressed faster than
   // the page redraws (the player's own keyboard) each build on the one before.
@@ -62,7 +61,7 @@ export function TextField({
     }),
     [id, returnKind],
   )
-  const select = () => useKeyboard.getState().attach(field, language)
+  const select = () => useKeyboard.getState().attach(field)
 
   useEffect(() => () => useKeyboard.getState().detach(field.id), [field])
   useEffect(() => {
