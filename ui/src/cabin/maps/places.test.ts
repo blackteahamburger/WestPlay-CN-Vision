@@ -25,11 +25,15 @@ function place(kind: DestinationKind, name: string | undefined, city: string, km
 const truck = toLngLat(0, 0)
 
 describe('fold', () => {
-  it('matches whatever the accents and the Turkish i', () => {
-    expect(fold('İstanbul')).toBe(fold('istanbul'))
-    expect(fold('ISPARTA')).toBe('isparta')
-    expect(fold('Jönköping')).toBe('jonkoping')
-    expect(fold('Kırıkkale')).toBe('kirikkale')
+  it.each([
+    ['İstanbul', 'istanbul'],
+    ['MÜNCHEN', 'munchen'],
+    ['ISPARTA', 'isparta'],
+    ['Jönköping', 'jonkoping'],
+    ['Kırıkkale', 'kirikkale'],
+    ['Straße', 'strasse'],
+  ])('matches %s regardless of case and accents', (name, expected) => {
+    expect(fold(name)).toBe(expected)
   })
 
   it('finds katakana names by the hiragana the Japanese keyboard types', () => {
