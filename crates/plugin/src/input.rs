@@ -671,10 +671,10 @@ static KEY_WAS_DOWN: AtomicBool = AtomicBool::new(false);
 
 /// Once a frame: in toggle mode, each press of the interaction key turns using the screen on or off. It's
 /// off whenever WestPlay isn't on the screen, and as the game pauses.
-pub fn on_frame() {
+pub fn on_frame() -> bool {
     update_toggle();
     // DirectInput may deliver no mouse events while the key alone is pressed or released.
-    interaction_active();
+    interaction_active()
 }
 
 fn update_toggle() {

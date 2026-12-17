@@ -578,6 +578,8 @@ export interface LiveState {
   menuGone: boolean
   /** The keybind last pressed in the game, and how many so far (each press a new one). */
   keybind: { action: KeybindAction; count: number } | null
+  /** Independent of other shortcuts so the cluster sees every press between two frames. */
+  clusterToggles: number
   /** Whether the game runs under TruckersMP. */
   truckersmp: boolean
   /** Which game it runs (`null`: not known): only that game's servers are the player's. */
@@ -629,6 +631,7 @@ export const useLive = create<LiveState>()(() => ({
   gameShown: true,
   menuGone: false,
   keybind: null,
+  clusterToggles: 0,
   truckersmp: false,
   truckersmpGame: null,
   nearby: null,
@@ -930,15 +933,11 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
       // (`count`), which is written on as it is: a page that reloaded (a truck changed) must still show the count
       // the plugin has, not start one of its own (owner 2026-11-29).
       case 'keybind':
-        useLive.setState((live) => ({
-          keybind: {
-            action: message.action,
-            count:
-              message.action === 'clusterToggle' && typeof message.count === 'number'
-                ? message.count
-                : (live.keybind?.count ?? 0) + 1,
-          },
-        }))
+        if (message.action === 'clusterToggle') {
+          useLive.setState((live) => ({ clusterToggles: message.count ?? live.clusterToggles + 1 }))
+        } else {
+          useLive.setState((live) => ({ keybind: { action: message.action, count: (live.keybind?.count ?? 0) + 1 } }))
+        }
         break
       case 'cab':
         // The truck's speakers, its driver's head and the camera, for the cabin page's own player: NetEase

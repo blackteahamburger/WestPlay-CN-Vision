@@ -1407,7 +1407,7 @@ fn frames_of(args: &ICoreWebView2ProcessFailedEventArgs) -> Vec<FailedFrame> {
         let Ok(collection) = args2.FrameInfosForFailedProcess() else {
             return Vec::new();
         };
-        let Ok(mut infos) = collection.GetIterator() else {
+        let Ok(infos) = collection.GetIterator() else {
             return Vec::new();
         };
         let mut frames = Vec::new();
@@ -1699,6 +1699,11 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             view.map_folder_to_any_page(host, &dir).unwrap();
         }
+        let maps = user_data.join("test-maps");
+        std::fs::create_dir_all(&maps).unwrap();
+        assert!(crate::cluster_webview(&stage, &view, &maps, &maps).is_err());
+        let cluster = crate::cluster_webview(&stage, &view, Path::new(&ui), &maps).unwrap();
+        stage.show_cluster(true).unwrap();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
         while std::time::Instant::now() < until {
             crate::pump_messages();
@@ -1710,7 +1715,16 @@ mod tests {
                      shell: !!document.querySelector('.shell'), errors: window.__errors })"#,
             )
             .unwrap();
-        println!("page messages: {:?}\n{state}", view.take_page_messages());
+        let messages = view.take_page_messages();
+        let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+        assert_eq!(state["errors"], serde_json::json!([]), "{state}");
+        assert_eq!(state["shell"], true, "{state}");
+        let drawn = cluster.evaluate("!!document.querySelector('#root .empty, #root .cluster')").unwrap();
+        assert_eq!(drawn, "true", "instrument page failed to render");
+        stage.remove_cluster(&cluster).unwrap();
+        assert!(messages.iter().any(|message| {
+            serde_json::from_str::<serde_json::Value>(message).is_ok_and(|m| m["type"] == "ready")
+        }), "the cabin did not contact the host: {state}");
     }
 
     /// Signing out: a cookie set by a page is gone once `delete_cookies` comes back, for the page loaded right

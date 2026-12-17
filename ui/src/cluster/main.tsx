@@ -200,20 +200,21 @@ function ring(filled: number, radius: number): string {
  * so a target that moves again mid-way is followed on from where the value is, never snapped back. */
 function useEased(target: number, ms: number, on: boolean): number {
   const [live, setLive] = useState(target)
-  const want = useRef(target)
   const shown = useRef(target)
-  want.current = target
   useEffect(() => {
-    if (!on) return
+    if (!on) {
+      shown.current = target
+      return
+    }
     let frame = 0
     let last = performance.now()
     const step = (at: number) => {
       const dt = Math.min(80, at - last)
       last = at
-      const gap = want.current - shown.current
+      const gap = target - shown.current
       if (Math.abs(gap) < 0.002) {
-        shown.current = want.current
-        setLive(want.current)
+        shown.current = target
+        setLive(target)
         return
       }
       shown.current += gap * (1 - Math.exp(-dt / (ms / 2.6)))
@@ -549,16 +550,15 @@ function App() {
   // The map is its own chunk (MapLibre and the cabin's map style): fetched only once the switch is on and there's
   // a route, never by a cluster that just shows the numbers.
   const [NavView, setNavView] = useState<ComponentType<NavMapProps> | null>(null)
-  // Counts the polls: the same data read again doesn't change `data`, but the page must still draw again as time
-  // passes, so what's older than [`STALE_MS`] goes empty (the app closed, and the game's own cluster shows).
-  const [, setTick] = useState(0)
+  // Even with no fresh telemetry, expire the display on the next poll.
+  const [checkedAt, setCheckedAt] = useState(Date.now)
   useEffect(() => {
     const update = () => {
       const next = read()
       setData((now) => (next && now && next.at === now.at ? now : next))
       const nextNav = readNav()
       setNav((now) => (nextNav && now && nextNav.at === now.at ? now : nextNav))
-      setTick((tick) => tick + 1)
+      setCheckedAt(Date.now())
     }
     // The cabin page writes it in its own window: `storage` fires here, on the same origin.
     const listened = (event: StorageEvent) => {
@@ -604,8 +604,10 @@ function App() {
     toldToggle.current = count
     setMode((now) => {
       const steps = cardsOn ? ['nav', 'song', ...cards.map((card) => `plugin:${card.id}`)] : ['nav', 'song']
-      const at = steps.indexOf(now)
-      const next = steps[(at + 1) % steps.length] ?? 'nav'
+      // A disabled or removed card already displays navigation.
+      const at = Math.max(0, steps.indexOf(now))
+      // Several presses can be batched into a single storage event.
+      const next = steps[(at + count - told) % steps.length] ?? 'nav'
       writeMode(next)
       return next
     })
@@ -627,10 +629,10 @@ function App() {
       gone = true
     }
   }, [wanted, NavView])
+  if (!data || checkedAt - data.at > STALE_MS) return <div className="empty" />
   // A plugin's own page fills the cluster whole: no dials, no map — the page draws what the plugin says there is
   // (its own data, written by the cabin page into the same origin's storage, as `westplay-cluster` is).
   if (card) return <iframe className="plugin-card" src={card.page} title={card.title} />
-  if (!data || Date.now() - data.at > STALE_MS) return <div className="empty" />
   // The navigation map fills the middle while the switch is on; without a planned route it still shows the map
   // and the truck's arrow, the route's line drawn only once there is one. The cluster's key (I) has the song shown
   // there instead.

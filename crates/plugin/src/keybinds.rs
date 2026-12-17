@@ -3,7 +3,7 @@
 //!
 //! Each press of a bound key, in the game with WestPlay on its screen, is counted for the app, which acts on
 //! it. A binding with the interaction key counts only while the player uses the screen (the key held, or
-//! toggled on); one without it counts whenever, but not while the player types into WestPlay. A bound key
+//! toggled on). A plain key counts unless typing or the same key has an active combination. A bound key
 //! pressed while its binding counts is kept from the game, the whole press to its release (the `keyboard`
 //! module asks [`take_message`] and [`taken`]), so the game never acts on it too. A mouse button bound is left to the game: it reads the mouse through DirectInput,
 //! and leaves its side buttons unbound.
@@ -41,7 +41,7 @@ const CLUSTER_KEY: u32 = 0x49;
 static HELD: Mutex<[Held; KEYBIND_COUNT]> = Mutex::new([Held::UP; KEYBIND_COUNT]);
 
 /// Once a frame: counts each new press (and each hold) of a bound key whose binding counts, for the app.
-pub fn on_frame() {
+pub fn on_frame(interacting: bool) {
     let Some(bridge) = bridge::get() else { return };
     let in_game = crate::d3d::game_shown();
     let now = Instant::now();
@@ -53,18 +53,23 @@ pub fn on_frame() {
             ours.store(false, Ordering::Release);
         }
     }
+    // All actions see the same keys and interaction state, including a hold that starts this frame.
+    let bindings = Keybind::ALL.map(|k| keybind_of(bridge.host.keybinds[k as usize].load(Ordering::Acquire)));
+    let typing = typing::typing();
+    let selected = |key| binding_for(&bindings, key, interacting, typing);
     let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     for keybind in Keybind::ALL {
         let i = keybind as usize;
-        let Some((key, with_interaction_key)) = keybind_of(bridge.host.keybinds[i].load(Ordering::Acquire)) else {
+        let Some((key, _)) = bindings[i] else {
             WAS_DOWN[i].store(false, Ordering::Release);
             held[i] = Held::UP;
             continue;
         };
         // SAFETY: a plain query, no pointers.
         let down = unsafe { GetAsyncKeyState(key as i32) } as u16 & 0x8000 != 0;
+        let counts = || in_game && selected(key) == Some(i) && bridge::screen_on();
         if keybind.holds() {
-            match held[i].step(down, || in_game && counts(with_interaction_key), now) {
+            match held[i].step(down, counts, now) {
                 Some(Pressed::Press) => {
                     bridge.plugin.keybind_presses[i].fetch_add(1, Ordering::AcqRel);
                     log!("keybind {keybind:?} pressed");
@@ -78,7 +83,7 @@ pub fn on_frame() {
             continue;
         }
         // First: every frame's key state is kept, whether the press counts or not.
-        if input::newly_down(&WAS_DOWN[i], down) && in_game && counts(with_interaction_key) {
+        if input::newly_down(&WAS_DOWN[i], down) && counts() {
             bridge.plugin.keybind_presses[i].fetch_add(1, Ordering::AcqRel);
             log!("keybind {keybind:?} pressed");
         }
@@ -88,11 +93,11 @@ pub fn on_frame() {
     // show). Typing into WestPlay types the I instead (`keyboard`).
     // SAFETY: a plain query, no pointers.
     let pressed = unsafe { GetAsyncKeyState(CLUSTER_KEY as i32) } as u16 & 0x8000 != 0;
-    let cluster_shows = bridge.host.cluster_enabled.load(Ordering::Acquire) == 1
-        && bridge.plugin.truck_supported.load(Ordering::Acquire) == TRUCK_SUPPORTED
-        && bridge::screen_on()
-        && !typing::typing();
-    if input::newly_down(&CLUSTER_WAS_DOWN, pressed) && cluster_shows {
+    if input::newly_down(&CLUSTER_WAS_DOWN, pressed)
+        && in_game
+        && selected(CLUSTER_KEY).is_none()
+        && cluster_key_enabled(bridge)
+    {
         bridge.plugin.cluster_toggles.fetch_add(1, Ordering::AcqRel);
         PRESSED_FOR_WESTPLAY[CLUSTER_KEY as usize].store(true, Ordering::Release);
         log!("cluster key pressed");
@@ -100,6 +105,23 @@ pub fn on_frame() {
     if !pressed {
         PRESSED_FOR_WESTPLAY[CLUSTER_KEY as usize].store(false, Ordering::Release);
     }
+}
+
+/// A combination wins over its plain key only while the player interacts with the screen.
+fn binding_for(bindings: &[Option<(u32, bool)>], key: u32, interacting: bool, typing: bool) -> Option<usize> {
+    let find = |modified| bindings.iter().position(|b| *b == Some((key, modified)));
+    if interacting && let Some(index) = find(true) {
+        return Some(index);
+    }
+    if typing { None } else { find(false) }
+}
+
+fn cluster_key_enabled(bridge: &westplay_shared::Bridge) -> bool {
+    bridge.host.cluster_enabled.load(Ordering::Acquire) == 1
+        && bridge.plugin.truck_supported.load(Ordering::Acquire) == TRUCK_SUPPORTED
+        && bridge.host.interaction_key.load(Ordering::Acquire) != CLUSTER_KEY
+        && !typing::typing()
+        && bridge::screen_on()
 }
 
 /// What a holdable key did.
@@ -186,6 +208,10 @@ pub fn taken(key: u32) -> bool {
 /// Whether `key` (as [`taken`] takes it) is a keyboard key bound whose binding counts now.
 fn counts_now(key: u32) -> bool {
     let Some(bridge) = bridge::get() else { return false };
+    // Keep the initial key-down from the game even when it arrives before the next rendered frame.
+    if key == CLUSTER_KEY && cluster_key_enabled(bridge) {
+        return true;
+    }
     let sides = sides(key);
     bridge.host.keybinds.iter().filter_map(|value| keybind_of(value.load(Ordering::Acquire))).any(
         |(bound, with_interaction_key)| {
@@ -229,6 +255,27 @@ fn is_mouse_button(key: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_active_combination_takes_precedence_without_disabling_unrelated_plain_keys() {
+        let keys = [Some((1, false)), Some((1, true)), Some((2, false)), None];
+        assert_eq!(binding_for(&keys, 1, true, false), Some(1));
+        assert_eq!(binding_for(&keys, 1, false, false), Some(0));
+        assert_eq!(binding_for(&keys, 2, true, false), Some(2));
+        assert_eq!(binding_for(&keys, 1, false, true), None);
+        assert_eq!(binding_for(&keys, 1, true, true), Some(1));
+        assert_eq!(binding_for(&keys, 2, true, true), None);
+    }
+
+    #[test]
+    fn a_custom_binding_leaves_the_cluster_key_free_only_while_inactive() {
+        let keys = [Some((CLUSTER_KEY, true))];
+        assert_eq!(binding_for(&keys, CLUSTER_KEY, true, false), Some(0));
+        assert_eq!(binding_for(&keys, CLUSTER_KEY, false, false), None);
+        let keys = [Some((CLUSTER_KEY, false))];
+        assert_eq!(binding_for(&keys, CLUSTER_KEY, true, false), Some(0));
+        assert_eq!(binding_for(&keys, CLUSTER_KEY, false, false), Some(0));
+    }
 
     #[test]
     fn a_messages_shift_ctrl_and_alt_get_their_side() {

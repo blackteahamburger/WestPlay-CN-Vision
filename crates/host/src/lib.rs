@@ -394,7 +394,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
     if let Some(luid) = cab_gpu {
         log!("the cab is drawn on {}", graphics::name_of(luid, &adapters).unwrap_or_default());
     }
-    let webview = OffscreenWebView::new(&stage, config.width, config.height, &config.data_dir.join("webview2"))?;
+    let webview = cab_webview(&stage, config.width, config.height, &config.data_dir.join("webview2"))?;
     // Paced at the Screen Refresh Rate's, like the companion's pages: the rate the host hands the game frames at is
     // the rate the map draws at now (maps/frameCap.ts), so a hand-over finds the frame it just drew, and the page
     // costs the GPU no more than the game's own share can spare it. (Its own rate was kept from 2026-12-08 to
@@ -434,33 +434,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
         Content::Folder { root, page } => {
             webview.map_folder("westplay.cabin", root)?;
             webview.navigate(&page_address(root, page))?;
-            match OffscreenWebView::in_environment(
-                &stage,
-                westplay_shared::SCREEN_WIDTH,
-                westplay_shared::CLUSTER_PAGE_HEIGHT,
-                webview.environment().clone(),
-            ) {
-                Ok(view) => {
-                    view.map_folder("westplay.cabin", root)?;
-                    // The player's maps too: the cluster's page draws the navigation map in its middle, and
-                    // MapLibre's worker fetches its tiles across origins, as the cabin page's does.
-                    let maps_dir = config.data_dir.join("maps");
-                    let _ = std::fs::create_dir_all(&maps_dir);
-                    view.map_folder_to_any_page("westplay.maps", &maps_dir)?;
-                    stage.add_cluster(&view)?;
-                    stage.set_cluster_place(westplay_shared::CLUSTER_PAGE_HEIGHT)?;
-                    view.navigate(&page_address(root, "cluster.html"))?;
-                    let shown = config.settings.get().screen.cluster;
-                    stage.show_cluster(shown)?;
-                    // Off, its page is held too: a cluster page drawing frames nobody sees keeps the GPU busy
-                    // for nothing (this iteration's hidden-page work, `webview::OffscreenWebView::set_drawn`).
-                    let _ = view.set_drawn(shown);
-                    cluster_view = Some(view);
-                    startup::mark("host: cluster page requested");
-                }
-                // Without it, the cluster's texture stays transparent: the game's own cluster shows, as ever.
-                Err(error) => log!("cluster: its page couldn't start: {error}"),
-            }
         }
     }
     startup::mark("host: cabin page requested");
@@ -800,6 +773,23 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 break;
             }
             None => {}
+        }
+        if let Some(view) = &cluster_view
+            && let Some(failure) = view.take_failure()
+        {
+            // The instrument page is optional. Its failure must not leave the truck's display blank.
+            let _ = view.take_frames();
+            if matches!(failure, webview::Failure::Browser) {
+                browser_gone = true;
+                break;
+            }
+            if let Err(error) = view.reload() {
+                log!("cluster: unable to reload its page: {error}");
+                host.cluster_enabled.store(0, Ordering::Release);
+                let _ = stage.show_cluster(false);
+                let _ = stage.remove_cluster(view);
+                cluster_view = None;
+            }
         }
         if startup_pending {
             startup_pending = log_startup(&bridge, pipeline.as_ref(), screen_frame_before);
@@ -1484,15 +1474,23 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             // WestPlay's page on the instrument cluster: the plugin fills the cluster's texture while it's on, and
             // the frame's bottom half is drawn (nothing drawn there leaves it transparent over the game's own).
             let cluster = config.settings.get().screen.cluster;
-            host.cluster_enabled.store(u32::from(cluster), Ordering::Release);
-            let cluster_shown = cluster && cluster_view.is_some();
-            let _ = stage.show_cluster(cluster_shown);
-            // Its page holds while the cluster isn't shown: same reason as above.
-            if let Some(view) = &cluster_view
-                && let Err(error) = view.set_drawn(cluster_shown)
+            if cluster && cluster_view.is_none()
+                && let Content::Folder { root, .. } = &config.content
             {
-                log!("cluster: its page couldn't be held: {error}");
+                match cluster_webview(&stage, &webview, root, &maps_dir) {
+                    Ok(view) => cluster_view = Some(view),
+                    Err(error) => log!("cluster: its page couldn't start: {error}"),
+                }
             }
+            let mut shown = cluster && cluster_view.is_some();
+            if let Some(view) = &cluster_view
+                && let Err(error) = view.set_drawn(shown)
+            {
+                log!("cluster: unable to change visibility: {error}");
+                shown = false;
+            }
+            let visible = stage.show_cluster(shown).is_ok() && shown;
+            host.cluster_enabled.store(u32::from(visible), Ordering::Release);
             // The screen's refresh rate (Settings › Appearance): what the capture publishes at from here on, and what
             // the pages on the stage are drawn at (the others at their own few frames a second, webview.rs).
             let rate = config.settings.get().screen.refresh_rate;
@@ -1609,12 +1607,10 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
         // The cluster's own key (I) pressed while WestPlay draws the truck's cluster: its page flips its middle, the
         // map or the song Now Playing shows.
         let toggles = bridge.bridge().plugin.cluster_toggles.load(Ordering::Acquire);
-        let new = toggles.wrapping_sub(cluster_toggles);
-        cluster_toggles = toggles;
-        if new <= MOST_KEYBIND_PRESSES {
-            for _ in 0..new {
-                let _ = webview.post_json(&cluster_toggle_message(toggles));
-            }
+        // The cluster consumes a cumulative count. A lower value after a restart resets its baseline.
+        if toggles != cluster_toggles {
+            cluster_toggles = toggles;
+            let _ = webview.post_json(&cluster_toggle_message(toggles));
         }
 
         while let Ok(update) = route_watch.updates.try_recv() {
@@ -1734,6 +1730,9 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     last_bus = None;
                     last_layout = None;
                     typing_state = None;
+                    ime_takes_keys = false;
+                    qq_music_early.clear();
+                    let _ = webview.post_json(&cluster_toggle_message(cluster_toggles));
                     let route = route_message
                         .iter()
                         .chain(&route_stops_message)
@@ -1855,7 +1854,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                         cursor.set_light(light, Instant::now());
                     }
                 }
-                Some(PageMessage::CursorLight { light }) => cursor.set_light(light, Instant::now()),
                 Some(PageMessage::CursorArea { area }) => cursor.set_area(Some(area)),
                 Some(PageMessage::Equalizer { equalizer: curve, custom }) => {
                     let mut settings = config.settings.get();
@@ -4117,6 +4115,31 @@ const CAB_RETRY_AFTER: Duration = Duration::from_secs(2);
 /// pause between, so that browser has gone.
 const CAB_TRIES_AFTER_INVALID_STATE: u32 = 5;
 const CAB_INVALID_STATE_WAIT: Duration = Duration::from_secs(3);
+
+/// Create the optional instrument page in the cabin's profile. Attach it only after setup succeeds.
+fn cluster_webview(
+    stage: &Stage,
+    cabin: &OffscreenWebView,
+    root: &std::path::Path,
+    maps: &std::path::Path,
+) -> Result<OffscreenWebView, Error> {
+    if !root.join("cluster.html").is_file() {
+        return Err("missing cluster.html".into());
+    }
+    let view = OffscreenWebView::in_environment(
+        stage,
+        westplay_shared::SCREEN_WIDTH,
+        westplay_shared::CLUSTER_PAGE_HEIGHT,
+        cabin.environment().clone(),
+    )?;
+    view.map_folder("westplay.cabin", root)?;
+    view.map_folder_to_any_page("westplay.maps", maps)?;
+    view.navigate(&page_address(root, "cluster.html"))?;
+    stage.set_cluster_place(westplay_shared::CLUSTER_PAGE_HEIGHT)?;
+    stage.add_cluster(&view)?;
+    startup::mark("host: cluster page requested");
+    Ok(view)
+}
 
 /// The cab's WebView, started again after a failure ([`CAB_TRIES`]), each failure logged: WebView2's browser can take
 /// too long to start once (a player's ended "This operation returned because the timeout period expired", 0x800705B4,

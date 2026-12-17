@@ -23,6 +23,23 @@ afterEach(() => {
 })
 
 describe('connectHost', () => {
+  it('keeps the instrument cluster count through other shortcuts, duplicates and a game restart', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useLive } = await import('./store')
+    const disconnect = connectHost()
+    const toggle = { type: 'keybind', action: 'clusterToggle' } as const
+    webview.send({ ...toggle, count: 3 })
+    webview.send({ type: 'keybind', action: 'brightnessUp' })
+    webview.send({ ...toggle, count: 3 })
+    expect(useLive.getState().clusterToggles).toBe(3)
+    expect(useLive.getState().keybind).toEqual({ action: 'brightnessUp', count: 1 })
+    webview.send({ ...toggle, count: 0 })
+    webview.send(toggle)
+    expect(useLive.getState().clusterToggles).toBe(1)
+    disconnect()
+  })
+
   it('switches the active keyboard immediately when the selected or automatic locale changes', async () => {
     const webview = fakeWebView()
     vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
