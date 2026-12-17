@@ -63,10 +63,10 @@ export function TextField({
   )
   const select = () => useKeyboard.getState().attach(field)
 
-  useEffect(() => () => useKeyboard.getState().detach(field.id), [field])
   useEffect(() => {
-    if (autoSelect) select()
-  }, [])
+    if (autoSelect) useKeyboard.getState().attach(field)
+    return () => useKeyboard.getState().detach(field.id)
+  }, [autoSelect, field])
 
   // A long text shows its end, where the typing is.
   const shown = useRef<HTMLSpanElement>(null)

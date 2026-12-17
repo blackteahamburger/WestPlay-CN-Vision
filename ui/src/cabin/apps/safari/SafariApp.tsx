@@ -581,7 +581,9 @@ function WebField({ tab, page }: { tab: number; page: SafariTabState | undefined
   // A field pressed anew (`n`) is typed into anew, from its text as the page said it then.
   const pressed = field ? `${field.kind}:${field.n ?? 0}` : null
   const latest = useRef(field)
-  latest.current = field
+  useLayoutEffect(() => {
+    latest.current = field
+  }, [field])
   useEffect(() => {
     const field = latest.current
     if (!pressed || !field) return
