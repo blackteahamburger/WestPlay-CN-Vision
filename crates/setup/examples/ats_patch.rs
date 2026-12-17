@@ -11,44 +11,23 @@ fn main() {
     let dir = std::env::args().nth(1).expect("game dir");
     let files = GameFiles::install(Path::new(&dir)).expect("game files");
 
-    let screens = [
-        ("bronco-24", "ui/dashboard/ford_bronco_gps_24.sii", 800u32),
-        ("f150-2023", "ui/dashboard/ford_f150_gps_23.sii", 800),
-        ("vnl", "ui/dashboard/volvo_vnl2018_gps.sii", 768),
-        ("vnl-new", "ui/dashboard/volvo_vnl2025_gps.sii", 720),
-    ];
-    for (layout, script, rows) in screens {
-        let Ok(Some(bytes)) = files.read(script) else {
-            println!("  {layout}: {script} 读不到");
+    let screens = ["bronco-24", "f150-2023", "cascadia", "vnl", "vnl-new", "westernstar-57x"];
+    for (index, layout) in westplay_shared::screen_layouts().iter().enumerate() {
+        if !screens.contains(&layout.id) {
             continue;
-        };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let texture = format!("screen_{}", layout.replace('-', "_"));
-        match westplay_setup::game_mod::patch_gps_script(&text, &texture, None, rows, &["100"]) {
-            Ok(patched) => println!("  ✓ {layout}: 打好补丁，{} 字节 → {} 字节", text.len(), patched.len()),
-            Err(why) => println!("  ✗ {layout}: {why}"),
         }
-    }
-
-    // The window screens, as `WINDOW_SCREENS` patches them.
-    for (layout, script, rows) in [
-        ("cascadia", "ui/dashboard/freightliner_cascadia_2024_gps.sii", 480u32),
-        ("westernstar-57x", "ui/dashboard/westernstar_57x_gps.sii", 480),
-    ] {
-        let Ok(Some(bytes)) = files.read(script) else {
-            println!("  {layout}: {script} 读不到");
-            continue;
-        };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let texture = format!("screen_{}", layout.replace('-', "_"));
-        match westplay_setup::game_mod::patch_window_script(
-            &text,
-            &texture,
-            &westplay_setup::game_mod::ShownPart { left: 0.0, right: 1.0, top: 0.0, bottom: 1.0 },
-            rows,
-        ) {
-            Ok(patched) => println!("  ✓ {layout}（整窗）: {} 字节 → {} 字节", text.len(), patched.len()),
-            Err(why) => println!("  ✗ {layout}（整窗）: {why}"),
+        let texture = westplay_setup::game_mod::texture_name(layout);
+        let rows = westplay_shared::ScreenLayout::texture_height(index);
+        for &script in layout.gps_scripts {
+            let Ok(Some(bytes)) = files.read(script) else {
+                println!("  {}: {script} 读不到", layout.id);
+                continue;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            match westplay_setup::game_mod::patch_gps_script(&text, &texture, None, rows) {
+                Ok(patched) => println!("  ✓ {}: {} 字节 → {} 字节", layout.id, text.len(), patched.len()),
+                Err(why) => println!("  ✗ {}: {why}", layout.id),
+            }
         }
     }
 }
