@@ -354,11 +354,11 @@ impl Controller {
         .or(self.fallback);
     }
 
-    /// The standalone tablet and the vehicle are alternatives. A mirror
-    /// follows the active page even if it can also serve as a tablet.
+    /// A tablet can mirror the dashboard without taking control. When a
+    /// tablet takes over, leave the factory screen to the game's navigation.
     fn shows(&self, layout: usize, tablet: bool) -> bool {
         let Some(owner) = self.owner else { return false };
-        Receiver::from_index(layout).is_some_and(|r| r.mirror) || tablet == (self.tablet == Some(owner))
+        tablet || self.tablet != Some(owner) || Receiver::from_index(layout).is_some_and(|r| r.mirror)
     }
 }
 
@@ -1093,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_standalone_tablet_is_exclusive_and_all_mirrors_follow_the_active_page() {
+    fn tablets_follow_the_dashboard_and_only_take_over_when_preferred() {
         let phone = index(9, 16, true);
         for (managed, main) in [(false, 0), (true, index(3, 2, false))] {
             for tablet in [westplay_shared::tablet_layout(), index(4, 3, true)] {
@@ -1107,7 +1107,7 @@ mod tests {
                     for prefer in [first, !first, first] {
                         s.select(prefer);
                         assert_eq!(s.shows(main, false), !prefer);
-                        assert_eq!(s.shows(tablet, true), prefer || tablet != westplay_shared::tablet_layout());
+                        assert!(s.shows(tablet, true));
                         assert!(s.shows(phone, false));
                         assert!(!s.observe(phone, false, prefer));
                         assert_eq!(s.owner, Some(if prefer { tablet } else { main }));
@@ -1118,7 +1118,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_tablet_shows_until_the_preferred_vehicle_screen_is_available() {
+    fn the_tablet_keeps_showing_the_page_across_dashboard_connection_and_removal() {
         let tablet = westplay_shared::tablet_layout();
         for (managed, main) in [(false, 0), (true, index(3, 2, false))] {
             let mut s = Controller { managed, ..Default::default() };
@@ -1126,7 +1126,8 @@ mod tests {
             s.select(false); // Finished the first draw pass without a vehicle screen.
             assert!(s.shows(tablet, true));
             assert!(s.observe(main, false, false));
-            assert!(!s.shows(tablet, true));
+            assert_eq!(s.owner, Some(main));
+            assert!(s.shows(tablet, true));
             assert!(s.shows(main, false));
             s.forget(main);
             s.select(false);
