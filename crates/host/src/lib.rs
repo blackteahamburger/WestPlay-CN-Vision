@@ -803,7 +803,8 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
 
         // Keep the original animation visible. Both pages resume on the same power edge.
         host.screen_enabled.store(u32::from(!waiting_for_welcome), Ordering::Release);
-        host.cluster_enabled.store(u32::from(cluster_visible && !waiting_for_welcome), Ordering::Release);
+        let cluster = if waiting_for_welcome { westplay_shared::CLUSTER_STARTUP_MASK } else { u32::from(cluster_visible) };
+        host.cluster_enabled.store(cluster, Ordering::Release);
         if let Some(open) = config.open_request.take() {
             let _ = webview.post_json(&westplay_message(open));
         }

@@ -304,6 +304,9 @@ impl PointerBlock {
     pub const MIDDLE: u32 = 4;
 }
 
+/// The vehicle's welcome is in front of both the native and WestPlay gauges.
+pub const CLUSTER_STARTUP_MASK: u32 = 2;
+
 /// Written by the app.
 #[repr(C)]
 pub struct HostBlock {
@@ -329,8 +332,8 @@ pub struct HostBlock {
     pub receivers: SeqLock<receiver::Registry>,
     /// Select the tablet or the vehicle display, including vehicles with receiver declarations.
     pub tablet_first: AtomicU32,
-    /// 1 while WestPlay draws its page on the truck's instrument cluster (the app's settings): 0 leaves the
-    /// game's own cluster as it is (the cluster texture the mod adds stays transparent).
+    /// 0 shows the game's gauges, 1 shows WestPlay. During a configured welcome,
+    /// [`CLUSTER_STARTUP_MASK`] hides both until the vehicle is ready.
     pub cluster_enabled: AtomicU32,
 }
 

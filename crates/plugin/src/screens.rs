@@ -53,7 +53,7 @@ const STALE_AFTER_FRAMES: u64 = 600;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Contents {
     Initial,
-    Preview,
+    Black,
     Transparent,
     Page { generation: u32, version: u64, top: u32 },
 }
@@ -598,14 +598,15 @@ unsafe fn refresh(context: &ID3D11DeviceContext, texture: ID3D11Texture2D, heigh
             log!("screens: on device {:#x}", state.device);
         }
         let screen = &mut state.screens[index];
-        // The cluster's own: WestPlay's page on it, from the second page, while the app's setting has it
-        // on; the game's own cluster stays as it is while the texture is left transparent. Not a screen of the
-        // truck's: nothing is published of it (the app draws its page whether it is the one the game shows).
+        // A transparent layer would expose the native gauges behind the welcome.
         if westplay_shared::cluster_layout(layout) {
-            let enabled = bridge::get()
-                .is_some_and(|b| bridge::host_alive() && b.host.cluster_enabled.load(Ordering::Acquire) == 1);
-            let latest = if enabled { state.frames.update(&device, context, frame) } else { None };
-            screen.present(context, &device, &mut state.transparent, latest);
+            let mode = bridge.filter(|_| bridge::host_alive()).map_or(0, |b| b.host.cluster_enabled.load(Ordering::Acquire));
+            if mode == westplay_shared::CLUSTER_STARTUP_MASK {
+                screen.blackout(context);
+            } else {
+                let latest = if mode == 1 { state.frames.update(&device, context, frame) } else { None };
+                screen.present(context, &device, &mut state.transparent, latest);
+            }
             // The truck's own: the cluster's script is the mod's (its page, or with the setting off its
             // transparent image), so this truck is WestPlay's — said for the app, whose companion called one not
             // WestPlay's where only the cluster is.
@@ -619,7 +620,7 @@ unsafe fn refresh(context: &ID3D11DeviceContext, texture: ID3D11Texture2D, heigh
         let tablet = is_tablet(layout, registry.as_ref());
         if accessory_preview(tablet, receiver.is_some(), crate::telemetry::paused()) {
             if tablet && receiver.is_some() {
-                screen.preview(context);
+                screen.blackout(context);
             } else {
                 screen.present(context, &device, &mut state.transparent, None);
             }
@@ -690,7 +691,7 @@ impl State {
     /// Called on the render thread with a texture bound to this context.
     unsafe fn revoke(&mut self, context: &ID3D11DeviceContext, texture: &ID3D11Texture2D) {
         let Some(screen) = self.screens.iter_mut().find(|s| s.texture.as_raw() == texture.as_raw()) else { return };
-        if !matches!(screen.contents, Contents::Page { .. } | Contents::Preview) {
+        if !matches!(screen.contents, Contents::Page { .. } | Contents::Black) {
             return;
         }
         // SAFETY: retained textures belong to their original device. A new
@@ -706,24 +707,31 @@ impl State {
 }
 
 impl ScreenTexture {
-    /// Hide the unpowered phone's white preview on the added glass only.
-    /// The first normal draw replaces it with a page or a transparent overlay.
+    /// Cover the gauges during startup, or the phone's white accessory preview.
+    /// The next normal draw restores the selected page or the native display.
     ///
     /// # Safety
-    /// The context and this adaptive tablet belong to the same live device.
-    unsafe fn preview(&mut self, context: &ID3D11DeviceContext) {
-        if self.contents == Contents::Preview {
+    /// The context and this cluster or adaptive tablet belong to the same live device.
+    unsafe fn blackout(&mut self, context: &ID3D11DeviceContext) {
+        if self.contents == Contents::Black {
             return;
         }
         const WIDTH: u32 = SCREEN_WIDTH + 1;
-        const HEIGHT: u32 = SCREEN_HEIGHT + 1;
+        const HEIGHT: u32 = westplay_shared::MAX_FIXED_TEXTURE_HEIGHT;
+        const _: () = assert!(HEIGHT > SCREEN_HEIGHT);
         static BLACK: LazyLock<Vec<u32>> = LazyLock::new(|| vec![0xff00_0000; (WIDTH * HEIGHT) as usize]);
-        let area = D3D11_BOX { right: WIDTH, bottom: HEIGHT, back: 1, ..Default::default() };
-        // SAFETY: every adaptive display has a one-texel filter border.
+        let (right, bottom) = if westplay_shared::cluster_layout(self.layout) {
+            (SCREEN_WIDTH, self.height)
+        } else {
+            (WIDTH, SCREEN_HEIGHT + 1)
+        };
+        let area = D3D11_BOX { right, bottom, back: 1, ..Default::default() };
+        // SAFETY: the fixed cluster fits the source height. An adaptive screen
+        // adds one row and column for filtering. Both use the same row pitch.
         unsafe {
             context.UpdateSubresource(&self.texture, 0, Some(&area), BLACK.as_ptr().cast(), WIDTH * 4, 0);
         }
-        self.contents = Contents::Preview;
+        self.contents = Contents::Black;
     }
 
     /// # Safety
@@ -1366,9 +1374,9 @@ mod tests {
                     context.Unmap(&staging, 0);
                 }
 
-                if receiver.is_some_and(|r| r.mirror) {
-                    display.preview(&context);
-                    display.preview(&context);
+                if layout == cluster || receiver.is_some_and(|r| r.mirror) {
+                    display.blackout(&context);
+                    display.blackout(&context);
                     context.CopyResource(&staging, &screen);
                     context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
                     for y in 0..rows {
