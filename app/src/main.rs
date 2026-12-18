@@ -342,8 +342,7 @@ fn kugou_sign_out(accounts: State<Accounts>) {
 #[tauri::command]
 fn kugou_check(_accounts: State<Accounts>) {}
 
-/// Signs Kuwo Music in: its own layer's page (a mobile number and its text message, or the account and its
-/// password) in a window on the desktop (`signin::KUWO`). Its account is that layer's, as KuGou's is.
+/// Opens Kuwo's official sign-in dialog on its own site.
 #[tauri::command]
 fn kuwo_sign_in(accounts: State<Accounts>) {
     accounts.0.kuwo.request(AccountAction::SignIn);

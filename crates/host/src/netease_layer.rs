@@ -317,6 +317,17 @@ pub fn kuwo_cookie(port: u16, cookie: &str) -> Option<serde_json::Value> {
     post_json(port, "/kuwo/cookie", cookie)
 }
 
+/// Kuwo's official page may first set anonymous visitor cookies, then finish in a popup.
+/// Only the player's confirmation completes the login.
+pub(crate) fn accept_kuwo_session(cookies: &str) -> bool {
+    let account = cookies.split(';').filter_map(|part| part.trim().split_once('=')).any(|(name, value)| {
+        matches!(name.to_ascii_lowercase().as_str(), "kw_token" | "kwtoken" | "userid" | "sid") && !value.is_empty()
+    });
+    account && PORTS.iter().copied().find(|&port| health(port).is_some())
+        .and_then(|port| kuwo_cookie(port, cookies))
+        .and_then(|answer| answer.get("signedIn").and_then(|value| value.as_bool())) == Some(true)
+}
+
 /// One POST of the layer's own with a `{"cookie": …}` body (`None`: no layer there, or an answer that isn't JSON).
 fn post_json(port: u16, path: &str, cookie: &str) -> Option<serde_json::Value> {
     use std::io::{Read, Write};
