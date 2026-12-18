@@ -1158,7 +1158,8 @@
   let told = ''
   const tellState = (always = false) => {
     if (!window.ytcfg?.get?.('INNERTUBE_CONTEXT')) return
-    const now = signedIn()
+    const now = window.ytcfg.get('LOGGED_IN')
+    if (typeof now !== 'boolean') return
     if (now && !avatar.asked) askAvatar()
     if (!now) Object.assign(avatar, { url: null, asked: false })
     const said = stringify({ signedIn: now, playing: isPlaying(), avatar: avatar.url })

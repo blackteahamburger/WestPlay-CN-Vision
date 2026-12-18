@@ -221,12 +221,15 @@ impl AccountRequest {
     const SIGN_OUT: u8 = 2;
     const CHECK: u8 = 3;
 
-    /// Asks for it (replacing a request not carried out yet).
+    /// An explicit action takes precedence over a background check.
     pub fn request(&self, action: AccountAction) {
         let value = match action {
             AccountAction::SignIn => Self::SIGN_IN,
             AccountAction::SignOut => Self::SIGN_OUT,
-            AccountAction::Check => Self::CHECK,
+            AccountAction::Check => {
+                let _ = self.0.compare_exchange(Self::NONE, Self::CHECK, Ordering::Release, Ordering::Relaxed);
+                return;
+            }
         };
         self.0.store(value, Ordering::Release);
     }
@@ -4831,6 +4834,11 @@ mod tests {
         assert_eq!(requests.youtube.take(), None);
         requests.youtube.request(AccountAction::SignOut);
         requests.youtube.request(AccountAction::SignIn);
+        requests.youtube.request(AccountAction::Check);
+        requests.apple_music.request(AccountAction::Check);
+        requests.apple_music.request(AccountAction::SignOut);
+        requests.apple_music.request(AccountAction::Check);
+        assert_eq!(requests.apple_music.take(), Some(AccountAction::SignOut));
         requests.spotify.request(AccountAction::Check);
         assert_eq!(requests.youtube.take(), Some(AccountAction::SignIn));
         assert_eq!(requests.youtube.take(), None);

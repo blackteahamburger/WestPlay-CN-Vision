@@ -46,7 +46,7 @@ function keep(value: SignedIn) {
 
 /** What's known now: the status's, else what was kept (saved again whenever a status says). */
 export function useSignedIn(status: HostStatus | null): SignedIn {
-  const [known] = useState(kept)
+  const [known, setKnown] = useState(kept)
   const now: SignedIn = {
     youtube: status?.youtubeSignedIn ?? null,
     spotify: status?.spotifySignedIn ?? null,
@@ -56,12 +56,14 @@ export function useSignedIn(status: HostStatus | null): SignedIn {
   useEffect(() => {
     if (SERVICES.every((service) => now[service] === null)) return
     const before = kept()
-    keep({
+    const next = {
       youtube: now.youtube ?? before.youtube,
       spotify: now.spotify ?? before.spotify,
       appleMusic: now.appleMusic ?? before.appleMusic,
       kuwo: now.kuwo ?? before.kuwo,
-    })
+    }
+    setKnown(next)
+    keep(next)
     // Keyed by the four answers (`now` itself is new at every render).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now.youtube, now.spotify, now.appleMusic, now.kuwo])

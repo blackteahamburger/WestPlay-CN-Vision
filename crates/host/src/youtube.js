@@ -560,7 +560,10 @@
   const tellAccount = async () => {
     accountTold = true
     let avatar = null
-    if (signedIn()) {
+    const loggedIn = signedIn()
+    // The account menu supplies only the picture. It can finish much later than the login check.
+    window.chrome?.webview?.postMessage({ account: { signedIn: loggedIn, avatar } })
+    if (loggedIn) {
       try {
         const menu = await innertube('account/account_menu', {})
         const header = (menu.actions ?? [])
@@ -570,7 +573,7 @@
         avatar = image(header?.accountPhoto?.thumbnails, 88)
       } catch {}
     }
-    window.chrome?.webview?.postMessage({ account: { signedIn: signedIn(), avatar } })
+    if (avatar && signedIn()) window.chrome?.webview?.postMessage({ account: { signedIn: true, avatar } })
   }
 
   // The captions and the picture's quality, as chosen in the app, kept to on every video. Captions: the track
@@ -825,7 +828,7 @@
   setInterval(() => {
     // What waited and can be carried out now (in order: what still can't waits on).
     for (const command of waiting.splice(0)) run(command)
-    if (!accountTold && settled && config()) tellAccount()
+    if (!accountTold && settled && config() && typeof window.ytcfg?.get?.('LOGGED_IN') === 'boolean') tellAccount()
     const p = player()
     if (!p) return
     listen(p)

@@ -1231,8 +1231,8 @@
   let told = ''
   const tellState = (always = false) => {
     const music = instance()
-    if (!music?.storefrontId) return
-    const signedIn = Boolean(music.isAuthorized)
+    if (!music?.storefrontId || typeof music.isAuthorized !== 'boolean') return
+    const signedIn = music.isAuthorized
     if (signedIn && !avatar.asked) askAvatar()
     if (!signedIn) Object.assign(avatar, { url: null, asked: false })
     const now = JSON.stringify({ signedIn, playing: isPlaying(music), avatar: avatar.url })
