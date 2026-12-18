@@ -33,7 +33,7 @@ use westplay_shared::{
 };
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_IMMUTABLE, ID3D11Device, ID3D11DeviceContext, ID3D11RenderTargetView, ID3D11Resource,
+    D3D11_USAGE_DEFAULT, D3D11_USAGE_IMMUTABLE, ID3D11Device, ID3D11DeviceContext, ID3D11RenderTargetView, ID3D11Resource,
     ID3D11ShaderResourceView, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -101,6 +101,8 @@ static STATE: LazyLock<Mutex<Shared>> = LazyLock::new(|| Mutex::new(Shared(State
 static CURRENT_IS_CANDIDATE: AtomicBool = AtomicBool::new(false);
 /// Current game frame, advanced by `on_frame`.
 static FRAME: AtomicU64 = AtomicU64::new(0);
+/// The SDK reports truck changes outside the render pass. Retire unused views on the next present.
+static RECHECK_VIEWS: AtomicBool = AtomicBool::new(false);
 /// Whether a screen the game draws is WestPlay's in the truck the player is in (`screen_supported`): the stock
 /// GPS screen is shared by trucks WestPlay doesn't support. False until a screen is drawn.
 static ON_SUPPORTED_TRUCK: AtomicBool = AtomicBool::new(false);
@@ -178,6 +180,7 @@ pub fn on_supported_truck() -> bool {
 /// key takes nothing from the game (a player's log, 2026-10-21: in a Mercedes Actros after a DAF 2021, the
 /// key still took the mouse).
 pub fn truck_changed(id: &str) {
+    RECHECK_VIEWS.store(true, Ordering::Release);
     // The vehicles the tablet stays blank in, as setup last wrote them beside the mod (none: none). A truck with
     // no id (the game says one now and then while the player stays in theirs, as under TruckersMP, 2026-10-26)
     // leaves it as it was.
@@ -227,27 +230,8 @@ pub unsafe fn on_set_render_targets(count: u32, views: *const *mut c_void) {
     unsafe {
         let target = first_target(count, views);
         let candidate = target.as_ref().is_some_and(is_screen_target);
-        // Said once per shape the game draws a screen candidate into: which texture a truck's screen is drawn
-        // into tells where the map a bus shows over WestPlay is painted (owner's report, 2026-12-06).
-        if let Some(desc) = target.as_ref()
-            && desc.Width >= 512
-            && desc.Height >= 256
-            && desc.Width <= 4096
-            && desc.Height <= 4096
-            && desc.MipLevels == 1
-        {
-            static LAST_SHAPE: AtomicU64 = AtomicU64::new(u64::MAX);
-            let shape = ((desc.Width as u64) << 32) | ((desc.Height as u64) << 16) | desc.Format.0 as u64;
-            if LAST_SHAPE.swap(shape, Ordering::Relaxed) != shape {
-                log!(
-                    "screen target: {}x{} fmt={} bind={:#x} candidate={candidate}",
-                    desc.Width,
-                    desc.Height,
-                    desc.Format.0,
-                    desc.BindFlags
-                );
-            }
-        }
+        // Render passes can alternate formats hundreds of times per frame. Only report a
+        // nonstandard target when it actually draws a screen (in refresh_kept).
         CURRENT_IS_CANDIDATE.store(candidate, Ordering::Relaxed);
         CURRENT_TARGET.store(target.as_ref().map_or(0, target_said), Ordering::Relaxed);
     }
@@ -342,18 +326,14 @@ impl Controller {
         }
     }
 
-    /// Only a true tablet may override a declared controller. On a stock
-    /// truck a phone can still work alone, but always yields to either screen.
+    /// A registered mirror can be the only installed accessory. Always
+    /// yield to a real controller or tablet, even when it draws later.
     fn observe(&mut self, layout: usize, tablet: bool, tablet_first: bool) -> bool {
         if tablet {
             self.tablet.get_or_insert(layout);
-        } else if self.managed {
-            if Receiver::from_index(layout).is_some_and(|r| !r.mirror) {
-                self.primary.get_or_insert(layout);
-            }
         } else if portable_layout(layout) {
             self.fallback.get_or_insert(layout);
-        } else {
+        } else if !self.managed || Receiver::from_index(layout).is_some() {
             self.primary.get_or_insert(layout);
         }
         // Give the preferred screen a complete first pass before falling
@@ -374,15 +354,11 @@ impl Controller {
         .or(self.fallback);
     }
 
-    /// The vehicle and the tablet are alternatives. A separate mirror
-    /// follows the active page even when the vehicle shows its own map.
+    /// The standalone tablet and the vehicle are alternatives. A mirror
+    /// follows the active page even if it can also serve as a tablet.
     fn shows(&self, layout: usize, tablet: bool) -> bool {
         let Some(owner) = self.owner else { return false };
-        let on_tablet = self.tablet == Some(owner);
-        if tablet {
-            return on_tablet;
-        }
-        !on_tablet || Receiver::from_index(layout).is_some_and(|r| r.mirror)
+        Receiver::from_index(layout).is_some_and(|r| r.mirror) || tablet == (self.tablet == Some(owner))
     }
 }
 
@@ -391,10 +367,10 @@ fn is_tablet(layout: usize, registry: Option<&Registry>) -> bool {
         || Receiver::from_index(layout).is_some_and(|r| registry.is_some_and(|rules| rules.is_tablet(r)))
 }
 
-// The SDK starts paused and pauses in the accessory configurator. A preview
-// can bind the live tablet texture, so clear it before it can claim control.
-fn tablet_preview(tablet: bool, paused: bool) -> bool {
-    tablet && paused
+// Models can bind a live screen texture in the accessory configurator.
+// Blank it before the preview can claim control.
+fn accessory_preview(tablet: bool, adaptive: bool, paused: bool) -> bool {
+    (tablet || adaptive) && paused
 }
 
 fn publish_owner(bridge: &westplay_shared::Bridge, owner: Option<usize>) {
@@ -454,7 +430,7 @@ pub unsafe fn on_view_created(resource: *mut c_void, view: *mut c_void) {
         if id == TABLET {
             log!("tablet: its screen texture's view made ({} kept)", kept.0.len());
         } else {
-            log!("screen: {id}'s texture view made ({} kept)", kept.0.len());
+            log!("screen: {id} {}x{} texture view made ({} kept)", desc.Width, desc.Height, kept.0.len());
         }
     }
 }
@@ -504,8 +480,7 @@ unsafe fn refresh_kept(context: *mut c_void, views: &[*mut c_void]) {
 /// Lets go of the kept views the game holds no more (only ours left), their slots free again.
 fn release_views() {
     let mut kept = kept_views();
-    let mut released = Vec::new();
-    kept.0.retain(|kept| {
+    let released: Vec<_> = kept.0.extract_if(.., |kept| {
         // SAFETY: our own reference to the view keeps it live: its count read by taking one more and giving it
         // back (IUnknown's first slots, as every COM object's).
         let others = unsafe {
@@ -515,7 +490,6 @@ fn release_views() {
             ((*vtable).Release)(raw) > 1
         };
         if !others {
-            released.push(kept.layout);
             let id = westplay_shared::layout_id(kept.layout).unwrap_or("unknown");
             if id == TABLET {
                 log!("tablet: a view of its screen let go");
@@ -523,17 +497,27 @@ fn release_views() {
                 log!("screen: a view of {id}'s texture let go");
             }
         }
-        others
-    });
-    for layout in released {
-        if !kept.0.iter().any(|view| view.layout == layout) {
-            CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).forget(layout);
+        !others
+    }).collect();
+    for old in &released {
+        if !kept.0.iter().any(|view| view.layout == old.layout) {
+            CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).forget(old.layout);
         }
     }
     for (index, slot) in VIEW_ADDRESSES.iter().enumerate() {
         slot.store(kept.0.get(index).map_or(0, |v| v.view.as_raw() as usize), Ordering::Release);
     }
     OVERFLOW.store(kept.0.len() > KEPT_VIEWS, Ordering::Release);
+    // A layout can have several views, and a new vehicle can reuse it. Only
+    // evict the exact texture whose last view is gone, not its replacement.
+    let unused: Vec<_> = released.iter().map(|old| old.texture.as_raw())
+        .filter(|&ptr| !kept.0.iter().any(|v| v.texture.as_raw() == ptr)).collect();
+    drop(kept);
+    if !unused.is_empty() {
+        state().0.screens.retain(|s| !unused.contains(&s.texture.as_raw()));
+    }
+    // The final COM releases run outside both locks.
+    drop(released);
 }
 
 /// # Safety
@@ -600,7 +584,7 @@ unsafe fn refresh(context: &ID3D11DeviceContext, texture: ID3D11Texture2D, heigh
         }
         let portable = portable_layout(layout);
         let tablet = is_tablet(layout, registry.as_ref());
-        if tablet_preview(tablet, crate::telemetry::paused()) {
+        if accessory_preview(tablet, receiver.is_some(), crate::telemetry::paused()) {
             screen.present(context, &device, &mut state.transparent, None);
             return;
         }
@@ -807,7 +791,13 @@ unsafe fn create_transparent(device: &ID3D11Device) -> Option<ID3D11Texture2D> {
 
 /// If this is a WestPlay screen texture as the game loads it from the mod: the index of its layout.
 fn screen_layout(desc: &D3D11_TEXTURE2D_DESC) -> Option<usize> {
-    if desc.MipLevels != 1 || desc.ArraySize != 1 || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB {
+    // A matching size alone does not make another renderer's target or
+    // an immutable texture a valid CopySubresourceRegion destination.
+    if desc.MipLevels != 1 || desc.ArraySize != 1 || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+        || desc.SampleDesc.Count != 1 || desc.Usage != D3D11_USAGE_DEFAULT
+        || desc.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 == 0
+        || desc.BindFlags & D3D11_BIND_RENDER_TARGET.0 as u32 != 0
+    {
         return None;
     }
     screen_layout_for_texture(desc.Width, desc.Height)
@@ -908,7 +898,7 @@ unsafe fn first_target(count: u32, views: *const *mut c_void) -> Option<D3D11_TE
 /// Called once per presented game frame.
 pub fn on_frame(frame: u64) {
     FRAME.store(frame, Ordering::Relaxed);
-    if frame.is_multiple_of(300) {
+    if RECHECK_VIEWS.swap(false, Ordering::AcqRel) || frame.is_multiple_of(300) {
         release_views();
     }
     // Resolve a fallback after the whole draw pass. Changes also take
@@ -945,10 +935,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn previews_never_show_a_tablet_or_promote_it() {
-        assert!(tablet_preview(true, true));
-        assert!(!tablet_preview(true, false));
-        assert!(!tablet_preview(false, true));
+    fn previews_never_show_a_tablet_or_promote_an_adaptive_screen() {
+        for (tablet, adaptive) in [(true, true), (true, false), (false, true)] {
+            assert!(accessory_preview(tablet, adaptive, true));
+            assert!(!accessory_preview(tablet, adaptive, false));
+        }
+        assert!(!accessory_preview(false, false, true));
+    }
+
+    #[test]
+    fn never_paint_a_render_target_or_a_non_writable_texture_of_the_same_size() {
+        let (width, height) = Receiver::new(16, 9, true).unwrap().texture();
+        let screen = D3D11_TEXTURE2D_DESC {
+            Width: width, Height: height, MipLevels: 1, ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default()
+        };
+        assert!(screen_layout(&screen).is_some());
+        let mut other = screen;
+        other.SampleDesc.Count = 4;
+        assert!(screen_layout(&other).is_none());
+        other = screen;
+        other.Usage = D3D11_USAGE_IMMUTABLE;
+        assert!(screen_layout(&other).is_none());
+        other = screen;
+        other.BindFlags |= D3D11_BIND_RENDER_TARGET.0 as u32;
+        assert!(screen_layout(&other).is_none());
     }
 
     #[test]
@@ -993,24 +1005,35 @@ mod tests {
     }
 
     #[test]
-    fn mirrors_cannot_select_or_replace_a_declared_controller() {
+    fn a_managed_mirror_works_alone_and_always_yields_to_a_declared_controller() {
         let main = index(3, 2, false);
-        let mirrors = [index(8, 19, true), index(19, 8, true), 0];
-        for first in mirrors {
-            let mut selection = Controller { managed: true, ..Default::default() };
+        let portrait = index(8, 19, true);
+        let landscape = index(19, 8, true);
+        for prefer in [false, true] {
+            let mut s = Controller { managed: true, ..Default::default() };
+            assert!(!s.observe(0, false, prefer)); // A shared stock screen is not a receiver.
+            s.select(prefer);
+            assert_eq!(s.owner, None);
+            assert!(!s.observe(portrait, false, prefer));
+            s.select(prefer);
+            assert_eq!(s.owner, Some(portrait));
+            assert!(s.shows(portrait, false));
             for _ in 0..1000 {
-                assert!(!selection.observe(first, false, true));
-                selection.select(true);
-                assert_eq!(selection.owner, None);
+                assert!(s.observe(main, false, prefer));
+                for mirror in [portrait, landscape] {
+                    assert!(!s.observe(mirror, false, prefer));
+                    assert!(s.shows(mirror, false));
+                }
+                s.select(prefer);
+                assert_eq!(s.owner, Some(main));
+                assert!(!s.observe(index(1, 1, false), false, prefer));
+                s.forget(main);
+                s.select(prefer);
+                assert_eq!(s.owner, Some(portrait));
             }
-            assert!(selection.observe(main, false, false));
-            for mirror in mirrors {
-                assert!(!selection.observe(mirror, false, true));
-                selection.select(true);
-                assert_eq!(selection.owner, Some(main));
-            }
-            assert!(selection.observe(main, false, false));
-            assert!(!selection.observe(index(1, 1, false), false, false));
+            s.forget(portrait);
+            s.select(prefer);
+            assert_eq!(s.owner, None);
         }
     }
 
@@ -1070,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn vehicle_and_tablet_are_exclusive_while_mirrors_follow_the_active_page() {
+    fn only_the_standalone_tablet_is_exclusive_and_all_mirrors_follow_the_active_page() {
         let phone = index(9, 16, true);
         for (managed, main) in [(false, 0), (true, index(3, 2, false))] {
             for tablet in [westplay_shared::tablet_layout(), index(4, 3, true)] {
@@ -1084,7 +1107,7 @@ mod tests {
                     for prefer in [first, !first, first] {
                         s.select(prefer);
                         assert_eq!(s.shows(main, false), !prefer);
-                        assert_eq!(s.shows(tablet, true), prefer);
+                        assert_eq!(s.shows(tablet, true), prefer || tablet != westplay_shared::tablet_layout());
                         assert!(s.shows(phone, false));
                         assert!(!s.observe(phone, false, prefer));
                         assert_eq!(s.owner, Some(if prefer { tablet } else { main }));
@@ -1257,6 +1280,56 @@ mod tests {
                 }
                 context.Unmap(&staging, 0);
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "uses Direct3D 11"]
+    fn unloading_one_screen_keeps_the_new_vehicles_view_of_the_same_layout() {
+        use windows::Win32::Foundation::HMODULE;
+        use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+        use windows::Win32::Graphics::Direct3D11::*;
+
+        // SAFETY: every view and texture is made on the same local device. The test
+        // holds the game's references until deliberately unloading each accessory.
+        unsafe {
+            let mut device = None;
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None, D3D11_SDK_VERSION, Some(&mut device), None, None).unwrap();
+            let device = device.unwrap();
+            let (width, height) = Receiver::new(3, 4, true).unwrap().texture();
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: width, Height: height, MipLevels: 1, ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default()
+            };
+            let load = || {
+                let mut texture = None;
+                device.CreateTexture2D(&desc, None, Some(&mut texture)).unwrap();
+                let texture = texture.unwrap();
+                let mut view = None;
+                device.CreateShaderResourceView(&texture, None, Some(&mut view)).unwrap();
+                let view = view.unwrap();
+                on_view_created(texture.as_raw(), view.as_raw());
+                state().0.screens.push(ScreenTexture {
+                    texture, layout: screen_layout(&desc).unwrap(), height, contents: Contents::Initial, last_used: 0,
+                });
+                view
+            };
+            let old = load();
+            let replacement = load();
+            let other_reference = old.clone();
+            drop(old);
+            release_views();
+            assert_eq!(state().0.screens.len(), 2);
+            drop(other_reference);
+            release_views();
+            assert_eq!(state().0.screens.len(), 1);
+            assert!(is_kept(replacement.as_raw()));
+            drop(replacement);
+            release_views();
+            assert!(state().0.screens.is_empty());
+            assert!(kept_views().0.is_empty());
         }
     }
 

@@ -35,6 +35,7 @@ pub struct FrameSource {
     local: Option<ID3D11Texture2D>,
     last_sequence: u64,
     sampled: Option<u64>,
+    retry_after: u64,
     has_frame: bool,
 }
 
@@ -103,7 +104,11 @@ impl FrameSource {
             if generation == 0 {
                 return None;
             }
-            if generation != self.generation {
+            // During a capture restart the new handle can temporarily be unavailable.
+            // Retry without waiting on the render thread or opening it for every mirror.
+            let frame = self.sampled.unwrap_or_default();
+            if self.should_open(generation, frame) {
+                self.retry_after = frame.saturating_add(60);
                 self.open(device, generation);
             }
 
@@ -131,6 +136,10 @@ impl FrameSource {
             }
             Some(())
         }
+    }
+
+    fn should_open(&self, generation: u32, frame: u64) -> bool {
+        generation != self.generation || (self.shared.is_none() && frame >= self.retry_after)
     }
 
     /// # Safety
@@ -209,6 +218,14 @@ fn frame_fits(width: u32, height: u32, format: DXGI_FORMAT, samples: u32) -> Res
 mod tests {
     use super::*;
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+
+    #[test]
+    fn a_failed_open_retries_without_blocking_a_new_generation() {
+        let s = FrameSource { generation: 12, retry_after: 170, ..Default::default() };
+        assert!(!s.should_open(12, 169));
+        assert!(s.should_open(12, 170));
+        assert!(s.should_open(13, 111));
+    }
 
     #[test]
     fn takes_only_the_frames_the_screens_are_made_for() {
