@@ -157,7 +157,6 @@
   let pressedField = false
   /** How long after a press a field taking the focus is taken as the player's doing, ms. */
   const PRESS_MS = 1200
-  let typeProbes = 0
   /** What the focused field holds (the cabin's keyboard starts from it, and types on top of it). */
   const typedText = (element) => {
     if (!element) return ''
@@ -399,9 +398,6 @@
       const named = [...(around ?? document).querySelectorAll('button, a, [role="button"], [title]')].find((one) =>
         /^(搜索|搜一下|搜索一下|search)$/i.test(`${one.getAttribute('title') ?? ''} ${one.textContent ?? ''}`.trim()),
       )
-      post({
-        submitProbe: `${location.pathname}: enter took nothing, button ${named ? `${named.tagName}.${String(named.className).slice(0, 24)}` : 'none'}`,
-      })
       if (named) tap(named)
     }, 800)
   }
@@ -438,14 +434,6 @@
           } catch {}
         }
         writeText(target, text)
-      }
-      // The first few only: what the page's field was, and what became of the text (webapp.rs logs it).
-      if (typeProbes < 8) {
-        typeProbes += 1
-        const named = target === null ? 'none' : `${target.tagName}.${String(target.className).slice(0, 20)}`
-        post({
-          textProbe: `"${text.slice(0, 12)}" active=${focused()?.tagName ?? '-'}${focused()?.isContentEditable ? ' ce' : ''} last=${lastField?.isConnected ? 'live' : 'none'} target=${named} value="${String(target?.value ?? '').slice(0, 20)}"`,
-        })
       }
       return
     }

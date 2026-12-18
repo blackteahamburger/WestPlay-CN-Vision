@@ -760,8 +760,6 @@ if let Some(media) = said.as_ref().and_then(|said| said.get("media")) {
                 "apiProbe",
                 "buttonProbe",
                 "pressProbe",
-                "textProbe",
-                "submitProbe",
             ] {
                 if let Some(said) = said.as_ref().and_then(|said| said.get(key)).and_then(serde_json::Value::as_str) {
                     crate::log!("webapp: {key}: {said}");
