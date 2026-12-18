@@ -655,7 +655,9 @@ function BilibiliDetails({
     setFailed(false)
     ask({ action: 'detail', video: video.video })
       .then((answer) => {
-        if (live) setDetail(answer.detail ?? null)
+        if (!live) return
+        setDetail(answer.detail ?? null)
+        setFailed(Boolean(answer.failed || !answer.detail))
       })
       .catch(() => live && setFailed(true))
     return () => {
@@ -668,30 +670,33 @@ function BilibiliDetails({
   const [comments, setComments] = useState<YouTubeComment[]>([])
   const [more, setMore] = useState<string | null>(null)
   const [commentsState, setCommentsState] = useState<'loading' | 'done' | 'failed'>('loading')
+  const commentsVersion = useRef(0)
   useEffect(() => {
     if (tab !== 'comments') return
-    let live = true
+    const version = ++commentsVersion.current
     setComments([])
     setMore(null)
     setCommentsState('loading')
     ask({ action: 'comments', video: video.video, sort })
       .then((answer) => {
-        if (!live) return
+        if (version !== commentsVersion.current) return
         setComments(answer.failed ? [] : (answer.comments ?? []))
         setMore(answer.failed ? null : (answer.more ?? null))
         setCommentsState(answer.failed ? 'failed' : 'done')
       })
-      .catch(() => live && setCommentsState('failed'))
+      .catch(() => version === commentsVersion.current && setCommentsState('failed'))
     return () => {
-      live = false
+      commentsVersion.current = version + 1
     }
   }, [tab, sort, video.video])
   const more_comments = () => {
-    if (!more) return
+    if (!more || commentsState === 'loading') return
+    const version = commentsVersion.current
     setCommentsState('loading')
     ask({ action: 'comments', video: video.video, sort, more }).then((answer) => {
+      if (version !== commentsVersion.current) return
       setComments((now) => [...now, ...(answer.comments ?? [])])
-      setMore(answer.failed ? null : (answer.more ?? null))
+      if (!answer.failed) setMore(answer.more ?? null)
       setCommentsState(answer.failed ? 'failed' : 'done')
     })
   }

@@ -375,9 +375,13 @@ function SigningIn() {
 /** Home: signed in, YouTube's own; otherwise this PC's. Bilibili's own front page is the same recency feed
  * signed in or not (its recommendations don't need an account), so it's always the signed-in Home there. */
 function Home({ onSearch }: { onSearch(query: string): void }) {
-  const signedIn = useActiveVideo((store) => store.account?.signedIn ?? false)
-  if (currentSite() === 'bilibili') return <BilibiliHome />
-  return signedIn ? <SignedInHome onSearch={onSearch} /> : <LocalHome onSearch={onSearch} />
+  const account = useActiveVideo((store) => store.account)
+  if (currentSite() === 'bilibili') {
+    // Drop the previous account's profile, messages, feeds and in-flight list callbacks together.
+    const owner = account?.signedIn ? (account.mid || account.name || 'signed-in') : 'guest'
+    return <BilibiliHome key={owner} />
+  }
+  return account?.signedIn ? <SignedInHome onSearch={onSearch} /> : <LocalHome onSearch={onSearch} />
 }
 
 /**
@@ -403,17 +407,8 @@ function BilibiliProfile() {
   const [favorites, setFavorites] = useState<YouTubeVideo[]>([])
   const [favMore, setFavMore] = useState<string | null>(null)
   useEffect(() => {
-    setFavorites([])
-    setFavMore(null)
-  }, [kind])
-  useEffect(() => {
-    if (!account?.signedIn) {
-      setProfile(null)
-      setStatus('done')
-      return
-    }
+    if (!account?.signedIn) return
     let current = true
-    setStatus('loading')
     ask({ action: 'profile' }).then((answer) => {
       if (!current) return
       setProfile(answer.failed ? null : (answer.profile ?? null))
@@ -519,7 +514,12 @@ function BilibiliProfile() {
                     type="button"
                     className={kind === tab.id ? 'bili-tab on' : 'bili-tab'}
                     aria-pressed={kind === tab.id}
-                    onClick={() => setKind(tab.id)}
+                    onClick={() => {
+                      if (kind === tab.id) return
+                      setKind(tab.id)
+                      setFavorites([])
+                      setFavMore(null)
+                    }}
                   >
                     {tab.label}
                   </button>
@@ -556,11 +556,7 @@ function BilibiliMessages() {
   const [status, setStatus] = useState<'loading' | 'done' | 'failed'>('loading')
   const [tries, setTries] = useState(0)
   useEffect(() => {
-    if (!account?.signedIn) {
-      setMessages([])
-      setStatus('done')
-      return
-    }
+    if (!account?.signedIn) return
     let current = true
     setStatus('loading')
     ask({ action: 'messages', kind }).then((answer) => {
@@ -664,17 +660,18 @@ function BilibiliDynamics() {
   const [cards, setCards] = useState<YouTubeDynamic[]>([])
   const [more, setMore] = useState<string | null>(null)
   const [status, setStatus] = useState<'loading' | 'done' | 'failed'>('loading')
-  const asking = useRef(false)
+  const asking = useRef<Question | null>(null)
   const load = useCallback(
     (next: string | null) => {
       if (asking.current) return
-      asking.current = true
       if (!next) setStatus('loading')
       const question: Question = next
         ? { action: 'dynamics', video, more: next }
         : { action: 'dynamics', video }
+      asking.current = question
       ask(question).then((answer) => {
-        asking.current = false
+        if (asking.current !== question) return
+        asking.current = null
         if (answer.failed) {
           setStatus('failed')
           return
@@ -690,10 +687,14 @@ function BilibiliDynamics() {
     [video],
   )
   useEffect(() => {
+    if (!account?.signedIn) return
     setCards([])
     setMore(null)
     load(null)
-  }, [load])
+    return () => {
+      asking.current = null
+    }
+  }, [load, account?.signedIn])
 
   if (!account?.signedIn) {
     return (
