@@ -529,28 +529,13 @@ class Handler(BaseHTTPRequestHandler):
             # Kuwo Music, in this same layer (`kuwo.py`): the app's own routes, the same shapes as KuGou's.
             if path == "/kuwo/health":
                 return self._send(kuwo.account_public())
-            # The sign-in window's own page (`kuwo.py`'s `LOGIN_PAGE`): the site's own way in (mobile + SMS).
+            # Old shortcuts go to Kuwo itself. Only its website accepts credentials.
             if path == "/kuwo/login":
-                return self._send_html(kuwo.LOGIN_PAGE)
-            if path == "/kuwo/captcha":
-                return self._send(kuwo.captcha())
-            if path == "/kuwo/sms":
-                try:
-                    return self._send(kuwo.sms_code(one("mobile"), one("code"), one("token")))
-                except kuwo.KuwoError as error:
-                    return self._send({"ok": False, "error": str(error), "code": error.code})
-            if path == "/kuwo/login/mobile":
-                try:
-                    return self._send({"ok": True, **kuwo.login_mobile(one("mobile"), one("code"), one("tm"))})
-                except kuwo.KuwoError as error:
-                    return self._send({"ok": False, "error": str(error), "code": error.code})
-            if path == "/kuwo/login/password":
-                try:
-                    return self._send(
-                        {"ok": True, **kuwo.login_password(one("uname"), one("password"), one("code"), one("token"))}
-                    )
-                except kuwo.KuwoError as error:
-                    return self._send({"ok": False, "error": str(error), "code": error.code})
+                self.send_response(303)
+                self.send_header("Location", kuwo.HOME)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if path == "/kuwo/cookie":
                 # 微信扫码回来：登录窗里的账号 cookie 是它的，播放用的这一层要自己收下（`kuwo.take_cookies`）。
                 try:

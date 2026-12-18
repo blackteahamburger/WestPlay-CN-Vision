@@ -193,6 +193,7 @@ export interface GpsReceiver {
 }
 
 export type HostMessage =
+  | { type: 'cabinLogin'; state: CabinLoginState | null }
   | { type: 'gpsReceivers'; receivers: Record<string, GpsReceiver> }
   | { type: 'telemetry'; data: Telemetry }
   | { type: 'guidance'; line: string }
@@ -494,6 +495,8 @@ export function toEqualizer(value: unknown): Equalizer {
 }
 
 export type PageMessage =
+  | { type: 'kuwoSignIn' }
+  | { type: 'cabinLogin'; id: number; command: CabinLoginCommand }
   | { type: 'ready' }
   /** A startup stage reached (the boot screens shown), for the host's startup log. */
   | { type: 'startup'; stage: string }
@@ -604,6 +607,24 @@ export interface SafariList {
   selected: number
   rect?: { x: number; y: number; width: number; height: number }
 }
+
+export interface CabinLoginState {
+  id: number
+  app: 'youtube' | 'youtubeMusic' | 'bilibili' | 'spotify' | 'music' | 'qqMusic' | 'kuwo'
+  host: string
+  back: boolean
+  loading: boolean
+  failed: boolean
+  field: boolean
+  dialog: SafariDialog | null
+}
+
+export type CabinLoginCommand =
+  | { action: 'show'; area: { x: number; y: number; width: number; height: number } }
+  | { action: 'hide' | 'back' | 'reload' | 'close' }
+  | { action: 'key'; key: 'backspace' | 'enter' }
+  | { action: 'type'; text: string }
+  | { action: 'answer'; accept: boolean; text?: string }
 
 /** A page's dialog: `alert` (OK), `confirm` (OK or Cancel), `prompt` (text, with OK or Cancel). */
 export interface SafariDialog {

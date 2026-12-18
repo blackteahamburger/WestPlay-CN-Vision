@@ -692,6 +692,10 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
     let mut radio_log = play_log::PlayLog::new("radio");
     // Safari's pages (safari.rs), while the page uses them, and what each tab last said (sent again when the page
     // reloads) and whether any plays.
+    use safari::login::{Login, Outcome, Service};
+    let mut cabin_login: Option<Login> = None;
+    let mut requested_login = None;
+    let mut login_id = 0_u32;
     let mut safari: Option<safari::Safari> = None;
     let mut safari_tabs: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
     let mut safari_playing = false;
@@ -1498,6 +1502,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 view,
                 area: safari::Rect { x: shown.x, y: shown.y, width: shown.width as f32, height: shown.height as f32 },
                 covers: &shown.covers,
+                scale: 1.0,
                 // CSS pixels of the page: its window's pixel ratio and its scale in it.
                 zoom: browser.page_zoom(shown.tab).unwrap_or(shown.zoom),
             })
@@ -1508,17 +1513,21 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 area: safari::Rect { x, y, width: width as f32, height: height as f32 },
                 covers: &[],
                 zoom: 1.0,
+                scale: 1.0,
                 // DevTools, as 2.3.0 gives it: its `mouseWheel` reaches the page's own list scrolling and its
                 // events are asynchronous (2.2.2's `send_mouse` here left Bilibili's lists unmoved and its
                 // videos unopened; owner 2026-11-13). The coordinates are the page's CSS pixels, hence `zoom`.
             })
         });
-        let web = web.or(placed);
+        let web = match &cabin_login {
+            Some(login) => login.web_area(),
+            None => web.or(placed),
+        };
         let mouse = pointer.update(&bridge.bridge().plugin.pointer, &webview, web, false);
         // The right Ctrl with the wheel over a site's page: its own pixels larger or smaller, the player's own
         // zoom on top of the fit (`webapp::WebApp::zoom_by`; only while the right Ctrl is held: the left one is
         // the game's, with the wheel, for the gearbox).
-        if mouse.zoom != 0
+        if mouse.zoom != 0 && cabin_login.is_none()
             && let Some(app) = &webapp
         {
             app.zoom_by(mouse.zoom);
@@ -1678,10 +1687,28 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
         }
 
         for message in webview.take_page_messages() {
-            match parse_page_message(&message) {
+            let parsed = parse_page_message(&message);
+            // Desktop commands above keep their native windows. Capture cabin requests before
+            // any player can forward them to those handlers, even when it hasn't started yet.
+            if let Some(service) = parsed.as_ref().and_then(Service::requested) {
+                requested_login = Some(service);
+                continue;
+            }
+            match parsed {
+                Some(PageMessage::CabinLogin { id, command }) => {
+                    if let Some(login) = &mut cabin_login && login.id == id {
+                        login.command(&stage, command);
+                    }
+                }
+                Some(PageMessage::KuwoSignIn) => unreachable!(),
                 // The page announces itself when it (re)loads; it missed everything sent before, so send the
                 // current state again (some of it is otherwise only sent when it changes).
                 Some(PageMessage::Ready) => {
+                    requested_login = None;
+                    if let Some(login) = cabin_login.take() {
+                        login.close(&stage);
+                        let _ = webview.post_json(r#"{"type":"cabinLogin","state":null}"#);
+                    }
                     // A page loaded anew asks again if it wants it.
                     spectrum = false;
                     cursor_told = None;
@@ -2023,11 +2050,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                                 }
                             }
                             qq_music::Command::Ask { .. } => qq_music_early.push(command),
-                            // The sign-in window is the host's, not the hidden page's: asked for even
-                            // with no page running yet (its cookies are what the page is for).
-                            qq_music::Command::SignIn => {
-                                config.accounts.qq_music.request(AccountAction::SignIn);
-                            }
                             qq_music::Command::SignOut => {
                                 config.accounts.qq_music.request(AccountAction::SignOut);
                             }
@@ -2038,12 +2060,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     }
                     if let Some(app) = qq_music.as_ref() {
                         let _ = app.command(&command);
-                    }
-                    // The site's own sign-in window: the host's (weblogin.rs), not the hidden page's
-                    // (qq_music.rs's `for_page` leaves SignIn out). Its cookies come back to the page
-                    // once it's done.
-                    if matches!(command, qq_music::Command::SignIn) {
-                        config.accounts.qq_music.request(AccountAction::SignIn);
                     }
                     // Signed out from the app's own bar: the host's sign-out window (weblogin.rs's
                     // `QQ_MUSIC_OUT`), and the sign-out block below closes this page and clears what it
@@ -2616,6 +2632,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                             spotify_state = Some(state);
                             state_changed = true;
                         }
+                        spotify::Report::RequestSignIn => requested_login = Some(Service::Spotify),
                         spotify::Report::SignInWindow(open) => {
                             spotify_signing_in = open;
                             status.spotify_signing_in = spotify_signing_in || spotify_confirming;
@@ -2949,6 +2966,72 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             (config.on_status)(&status);
         }
 
+        if players_closing {
+            requested_login = None;
+        }
+        if let Some(service) = requested_login.take()
+            && cabin_login.as_ref().is_none_or(|login| login.service != service)
+        {
+            if let Some(old) = cabin_login.take() {
+                old.close(&stage);
+            }
+            let profile = |name: &str| webview::environment_for(&config.data_dir.join(name));
+            let environment = match service {
+                Service::Youtube | Service::YoutubeMusic => Ok(webview.environment().clone()),
+                Service::Bilibili => bilibili.as_ref().map_or_else(
+                    || profile("webview2-bilibili"), |app| Ok(app.view().environment().clone())),
+                Service::Spotify | Service::SpotifySignUp => spotify.as_ref().map_or_else(
+                    || profile("webview2-spotify"), |app| Ok(app.view().environment().clone())),
+                Service::AppleMusic => apple_music.as_ref().map_or_else(
+                    || profile("webview2-apple-music"), |app| Ok(app.view().environment().clone())),
+                Service::QqMusic => qq_music.as_ref().map_or_else(
+                    || profile("webview2-qq-music"), |app| Ok(app.environment().clone())),
+                Service::Kuwo => profile("webview2-kuwo"),
+            };
+            webapp_selected = 0;
+            login_id = login_id.wrapping_add(1);
+            cabin_login = Some(Login::open(login_id, service, &stage, &webview, environment));
+        }
+        if let Some(login) = &mut cabin_login {
+            let outcome = if players_closing { Outcome::Closed } else { login.tick(&stage, &webview) };
+            if !matches!(outcome, Outcome::Pending) {
+                let service = login.service;
+                match outcome {
+                    Outcome::Retry => requested_login = Some(service),
+                    Outcome::QqSession(cookies) => {
+                        if let Some(app) = &qq_music {
+                            let _ = app.apply_cookies(&cookies);
+                        } else {
+                            qq_music::QqMusic::remember_session(&config.data_dir.join("webview2-qq-music"), &cookies);
+                            let _ = start_qq_music(&mut qq_music, &stage, &config);
+                        }
+                        web_logins.tell_signed_in(weblogin::Site::QqMusic, true);
+                    }
+                    Outcome::SignedIn => match service {
+                        Service::Youtube | Service::YoutubeMusic => {
+                            if let Some(player) = &youtube { let _ = player.reload(); }
+                            if let Some(player) = &youtube_music { let _ = player.reload(); }
+                        }
+                        Service::Bilibili => {
+                            if let Some(player) = &bilibili { let _ = player.reload(); }
+                        }
+                        Service::Spotify | Service::SpotifySignUp => {
+                            if let Some(player) = &spotify { let _ = player.view().navigate(spotify::HOME); }
+                        }
+                        Service::AppleMusic => {
+                            if let Some(player) = &apple_music { let _ = player.view().navigate(apple_music::HOME); }
+                        }
+                        Service::Kuwo | Service::QqMusic => {}
+                    },
+                    _ => {}
+                }
+                let _ = webview.post_json(r#"{"type":"cabinLogin","state":null}"#);
+                if let Some(login) = cabin_login.take() {
+                    login.close(&stage);
+                }
+            }
+        }
+
         // What the player typed on their own keyboard, and whether it types (the plugin decides: the truck
         // standing still, a field selected then).
         let typing_block = &bridge.bridge().typing;
@@ -2958,7 +3041,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             // The site's own field, while the player's keyboard types into it (the web app) — unless the cabin's own
             // input method is reading those keys for it (`PageMessage::Ime`), in which case what it commits
             // goes over whole (`webAppText`, as the cabin keyboard's own keys do).
-            if webapp_selected != 0
+            if cabin_login.is_none() && webapp_selected != 0
                 && typing_block.selection.load(Ordering::Acquire) == webapp_selected
                 && !ime_takes_keys
                 && let Some(app) = &webapp
@@ -4199,6 +4282,8 @@ fn cab_webview(stage: &Stage, width: u32, height: u32, user_data: &std::path::Pa
 #[derive(Debug, PartialEq, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum PageMessage {
+    KuwoSignIn,
+    CabinLogin { id: u32, command: safari::login::Command },
     /// Posted when the page (re)loads.
     Ready,
     /// A startup stage the page reached (the boot screens shown), for the startup log (`startup`).

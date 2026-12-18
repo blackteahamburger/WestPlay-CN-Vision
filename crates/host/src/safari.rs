@@ -12,6 +12,8 @@
 //! A car screen, not a PC: no downloads, no other apps opened from a page (`mailto:`, `steam:`…), and every
 //! permission a page asks for (camera, location, notifications…) refused.
 
+pub(crate) mod login;
+
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

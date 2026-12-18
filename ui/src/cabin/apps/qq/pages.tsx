@@ -293,7 +293,7 @@ function SignIn() {
     <Scroll title="我的">
       <div className="am-mine-signin">
         <h2>登录 QQ 音乐</h2>
-        <p>将在桌面打开 QQ 音乐官网登录窗口，登录成功后返回这里查看收藏</p>
+        <p>在车机上登录 QQ 音乐后，即可在这里查看收藏</p>
         <button type="button" className="am-pill key" onClick={start}>
           打开登录窗口
         </button>

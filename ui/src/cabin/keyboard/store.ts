@@ -29,6 +29,8 @@ export interface Typing {
   /** Whether the player's own keyboard types into it through here (`false`: the field itself takes those keys,
    * as a web page's own field does, and only their key lights up here). */
   playerTypes?: boolean
+  /** Never echo a sign-in keystroke in a key preview or a composition candidate. */
+  private?: boolean
 }
 
 interface KeyboardStore {
@@ -308,7 +310,7 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
       const { field, keys } = get()
       if (!field) return
       clearFlash()
-      if (keys.language === 'zh' && imePress(key)) {
+      if (!field.private && keys.language === 'zh' && imePress(key)) {
         tellHost()
         return
       }
@@ -319,7 +321,7 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
       const { field, keys } = get()
       if (!field) return
       if (!('text' in event)) clearFlash()
-      const chinese = keys.language === 'zh'
+      const chinese = !field.private && keys.language === 'zh'
       // A field that takes the player's own keys itself (a web page's), with nothing composing pinyin here:
       // the page has the text already, so only the key lights up.
       if (field.playerTypes === false && !chinese) {
@@ -328,7 +330,7 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => {
         return
       }
       if ('text' in event) {
-        flashLast(event.text)
+        if (!field.private) flashLast(event.text)
         if (!chinese) {
           field.write(field.read() + event.text)
           return

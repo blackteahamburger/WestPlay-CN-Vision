@@ -49,6 +49,7 @@ import {
 } from '../apps/web/webapp'
 import { receiveAnswer, receiveState, videoStore } from '../apps/youtube/youtube'
 import { receiveCab } from '../apps/netease/spatial'
+import { receiveLogin } from '../shell/login'
 import { receiveCab as receiveCabSound } from '../apps/cabSound'
 import { receiveFolder, receivePlayback as receivePlayerPlayback } from '../apps/player/player'
 import { receiveRadioAnswer } from '../apps/radio/api'
@@ -747,6 +748,9 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         if (previous?.electricEnabled !== message.data.electricEnabled) syncPower()
         break
       }
+      case 'cabinLogin':
+        receiveLogin(message.state)
+        break
       case 'webApp':
         receiveWebApp(message.state)
         break

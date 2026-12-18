@@ -11,7 +11,7 @@ What is asked, and of whom:
       carries the site's `Secret` header (the bundle's own `function f`, ported below) and its session cookie.
     * `antiserver.kuwo.cn/anti.s` — where a song's audio is, at the bitrate asked for: 无损, 320k, 128k, AAC.
     * `m.kuwo.cn/newh5/singles/songinfoandlrc` — the words (a mobile user agent is what it answers).
-    * `wapi.kuwo.cn/api/www/login/…` — the account, by mobile + SMS (the same way the site signs in).
+    * `www.kuwo.cn` hosts the sign-in dialog. The player receives the resulting session from WebView2.
 
 A song's answer is flattened to the shape the page takes (server.py's `_kuwo_url` adds the stream route):
 the page never has to know that a search result calls its title `SONGNAME` and a playlist's `name`, or that
@@ -27,7 +27,6 @@ import os
 import random
 import re
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -49,7 +48,6 @@ HOME = "https://www.kuwo.cn/"
 SEARCH_HOST = "http://search.kuwo.cn"
 ANTI_HOST = "http://antiserver.kuwo.cn"
 MOBILE_HOST = "https://m.kuwo.cn"
-WAPI_HOST = "https://wapi.kuwo.cn"
 
 # The site's own session cookie: its name is the `Secret`'s other half, and it changes between runs.
 COOKIE_NAME = "Hm_Iuvt_cdb524f42f23cer9b268564v7y735ewrq2324"
@@ -219,21 +217,6 @@ def _json(raw: bytes) -> dict:
     except json.JSONDecodeError as error:
         raise KuwoError("Kuwo: not JSON") from error
     return answer if isinstance(answer, dict) else {"data": answer}
-
-
-def _post(url: str, payload: dict, headers: dict | None = None) -> dict:
-    wanted = {"User-Agent": WEB_UA, "Content-Type": "application/json;charset=UTF-8"}
-    wanted.update(headers or {})
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    try:
-        with _opener.open(urllib.request.Request(url, data=data, headers=wanted, method="POST"), timeout=TIMEOUT) as answer:
-            raw = answer.read()
-    except urllib.error.HTTPError as error:
-        raise KuwoError(f"Kuwo: {error.code}", error.code) from error
-    except urllib.error.URLError as error:
-        raise KuwoError(f"Kuwo: {error.reason}") from error
-    _harvest()
-    return _json(raw)
 
 
 def _session() -> str:
@@ -724,25 +707,6 @@ def forget() -> None:
     _keep()
 
 
-def captcha() -> dict:
-    """A fresh picture captcha (the site's own): the picture to show, and the token it goes with.
-
-    2026-12-11：换会话只在本次进程第一次取码时做（`_FRESHED`）——图形验证码的 `token` 是绑会话的，
-    之后每换一张图再换会话，会把玩家刚填好的短信码一起作废（酷我回 1108「验证码错误」）。
-    """
-    global _FRESHED
-    if not _FRESHED:
-        _FRESHED = True
-        _fresh_session()
-    answer = _web("/api/common/captcha/getcode", {"httpsStatus": "1"})
-    data = answer.get("data") or {}
-    image = str(data.get("img") or "")
-    token = str(data.get("token") or "")
-    if not image:
-        raise KuwoError("Kuwo: no captcha")
-    return {"image": image, "token": token}
-
-
 def _refresh_session() -> str:
     """换一条干净的访客会话（账号的 cookie 一个都不动），并把站点给的新 `Hm_Iuvt…` 收下。"""
     _drop(COOKIE_NAME)
@@ -752,112 +716,6 @@ def _refresh_session() -> str:
     except KuwoError:
         return ""
     return _value(COOKIE_NAME)
-
-
-def _fresh_session() -> str:
-    """换一条访客会话再开始（取图形验证码之前）。
-
-    2026-12-11 玩家点「获取短信」时酷我回 200、短信不来；同一台机器上换一条干净的会话（另一支脚本、
-    同一个接口）发出去，短信就到了。访客 cookie 是发码、登录两头共用的那一半（`Secret` 与 `csrf` 都从它
-    算出来），换掉它不碰账号的 cookie（`kw_token`/`userid`/`sid`），不会把已登录的号踢下线。
-    """
-    _drop(COOKIE_NAME)
-    _cookies.pop(COOKIE_NAME, None)
-    try:
-        _get(HOME, {"Referer": HOME})
-    except KuwoError:
-        pass
-    _harvest()
-    return _value(COOKIE_NAME)
-
-
-_PUBLIC_IP = {"value": ""}
-
-# 本次进程是否已经换过一次访客会话（见 `captcha()`）。
-_FRESHED = False
-
-
-def _public_ip() -> str:
-    """This machine's address as the site would see it (`userIp`).
-
-    2026-12-11 玩家在登录窗口点了「获取短信」，界面说「短信已发出」（酷我回了 200），手机一条没收到。
-    酷我自己的登录页把 `userIp` 一起发过去（它的 store 里 `userIpInfo.ip`，服务端填的），我们原先发的是空串。
-    空串它照样回 200，短信却可能被它的风控丢掉——所以照它的样子把真地址带上。查不到就还是空串，不挡发码。
-    """
-    if _PUBLIC_IP["value"]:
-        return _PUBLIC_IP["value"]
-    for url in ("http://ip-api.com/line/?fields=query", "https://myip.ipip.net"):
-        try:
-            raw = _get(url, {"User-Agent": WEB_UA})
-        except KuwoError:
-            continue
-        text = raw.decode("utf-8", "replace").strip().splitlines()
-        value = (text[0] if text else "").strip()
-        if "ipip" in url:
-            # 「当前 IP：113.132.142.110  江苏省…」——只留地址那一段
-            value = value.split("IP：", 1)[-1].split()[0] if "IP" in value else ""
-        if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", value or ""):
-            _PUBLIC_IP["value"] = value
-            return value
-    return ""
-
-
-def sms_code(mobile: str, code: str, token: str) -> dict:
-    """Sends the SMS code (a picture captcha first, as the site wants)."""
-    headers = _web_headers()
-    # 官方登录页是从 `/login` 发这一条的。
-    headers["Referer"] = f"{HOME.rstrip('/')}/login"
-    answer = _post(
-        f"{HOME.rstrip('/')}/api/sms/mobileLoginCode?httpsStatus=1&reqId={uuid.uuid4()}",
-        {"verifyCode": code, "verifyCodeToken": token, "mobile": mobile, "userIp": _public_ip()},
-        headers,
-    )
-    if int(answer.get("code") or 0) != 200:
-        raise KuwoError(str(answer.get("msg") or "Kuwo: the code wasn't sent"), answer.get("code"))
-    data = answer.get("data") or {}
-    return {"ok": True, "tm": str(data.get("tm") or "")}
-
-
-def _absorb(cookies: dict) -> None:
-    """The cookies a sign-in answered with, as the account's (nothing of them leaves the layer)."""
-    with _lock:
-        for name, value in (cookies or {}).items():
-            if name and value is not None:
-                _inject(str(name), str(value))
-        _account.update(
-            {
-                # 酷我自己的名字在 `uname3`、头像在 `pic3`（微信登录时 `pic3` 是 `thirdwx.qlogo.cn` 的整条地址）。
-                "nickname": _text(
-                    _value("nickname") or _value("uname3") or _value("uname") or _value("username") or _value("nick")
-                ),
-                "avatar": _cover(
-                    _value("pic3") or _value("pic") or _value("userpic") or _value("avatar") or _value("uPic"), "300"
-                ),
-                "userId": int(float(_value("userid") or 0)),
-            }
-        )
-        if not _account["userId"]:
-            _account["userId"] = int(float(_value("uid") or 0))
-    _keep()
-
-
-def login_mobile(mobile: str, code: str, tm: str) -> dict:
-    """Signs in by mobile and the SMS code it received.
-
-    2026-12-11 玩家填了收到的码，窗口一直说「验证码错误」：短信码的字段名错了。官方登录页这一条发的是
-    `shortLogin` = `{mobile, verifyCode, smsCode}`——`smsCode` 才是短信码，`verifyCode` 是登录表单自己那张
-    图形验证码。我们原来把短信码塞进 `verifyCode`、又带了个空的 `smsCode`，酷我于是回 -102「短信验证码不正确」。
-    `tm` 它这条根本不看（发码那一步才用），留着只为不惊动调用方。
-    """
-    answer = _post(
-        f"{WAPI_HOST}/api/www/login/loginByMobile?httpsStatus=1&reqId={uuid.uuid4()}",
-        {"mobile": mobile, "verifyCode": "", "smsCode": code},
-        _web_headers(),
-    )
-    if int(answer.get("code") or 0) != 200:
-        raise KuwoError(str(answer.get("msg") or "Kuwo: the sign-in was refused"), answer.get("code"))
-    _absorb((answer.get("data") or {}).get("cookies") or {})
-    return account_public()
 
 
 def take_cookies(text: str) -> dict:
@@ -896,186 +754,6 @@ def take_cookies(text: str) -> dict:
     _keep()
     return account_public()
 
-
-def login_password(uname: str, password: str, code: str, token: str) -> dict:
-    """Signs in by the account's own name and password (a picture captcha too, as the site wants)."""
-    answer = _post(
-        f"{WAPI_HOST}/api/www/login/loginByKw?httpsStatus=1&reqId={uuid.uuid4()}",
-        {"uname": uname, "password": password, "verifyCode": code, "verifyCodeToken": token, "userIp": _public_ip()},
-        _web_headers(),
-    )
-    if int(answer.get("code") or 0) != 200:
-        raise KuwoError(str(answer.get("msg") or "Kuwo: the sign-in was refused"), answer.get("code"))
-    _absorb((answer.get("data") or {}).get("cookies") or {})
-    return account_public()
-
-
-# The sign-in window's own page (`crates/host/src/signin.rs`, `Site::KUWO`): the site's own way in —
-# a mobile number, the picture captcha it guards, then the SMS code — so signing in needs the cab's app no
-# more. The page tells the window `{"signedIn": true}` once the layer is signed in, and closes itself.
-LOGIN_PAGE = """<!doctype html>
-<meta charset="utf-8">
-<title>登录酷我音乐</title>
-<style>
-  html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: 26px 24px;
-         font: 15px/1.7 "Microsoft YaHei", "PingFang SC", sans-serif; color: #f2f6fa; background: #0a1016; }
-  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
-  p.note { margin: 0 0 16px; opacity: .6; font-size: 13px; }
-  .tabs { display: flex; gap: 8px; margin-bottom: 16px; width: 100%; }
-  .tabs button { flex: 1; border: 0; border-radius: 9px; padding: 8px 0; font: inherit; cursor: pointer;
-                 background: #16202b; color: #9fb0c0; }
-  .tabs button.on { background: #1fc3ff; color: #06131c; font-weight: 600; }
-  .panel { display: none; width: 100%; flex-direction: column; gap: 10px; }
-  .panel.on { display: flex; }
-  input { width: 100%; box-sizing: border-box; border: 1px solid #24313d; border-radius: 9px; padding: 11px 12px;
-          font: inherit; color: #f2f6fa; background: #101a23; outline: none; }
-  input:focus { border-color: #1fc3ff; }
-  .row { display: flex; gap: 8px; align-items: center; }
-  #captcha { width: 104px; height: 40px; border-radius: 8px; background: #fff; object-fit: cover; cursor: pointer; }
-  .send { border: 0; border-radius: 9px; padding: 10px 14px; font: inherit; cursor: pointer;
-          background: #16202b; color: #dbe6f0; white-space: nowrap; }
-  .send:disabled { opacity: .5; cursor: default; }
-  .go { border: 0; border-radius: 10px; padding: 12px 0; font: inherit; font-weight: 600; cursor: pointer;
-        background: #1fc3ff; color: #06131c; margin-top: 6px; }
-  .go:disabled { opacity: .55; cursor: default; }
-  #said { min-height: 1.7em; margin: 12px 0 0; font-size: 13px; color: #ffb4b4; text-align: center; }
-  #said.ok { color: #7ce8a4; }
-  .wx { border: 0; border-radius: 10px; padding: 12px 0; font: inherit; font-weight: 600; cursor: pointer;
-        width: 100%; margin-bottom: 16px; background: #17a24a; color: #fff; }
-</style>
-<h1>登录酷我音乐</h1>
-<button id="wx" class="wx" type="button">微信扫码登录</button>
-<p class="note">账号只留在本机的这一层里，WestPlay 不经过它。</p>
-<div class="tabs">
-  <button id="tab-pw" class="on" type="button">账号密码</button>
-  <button id="tab-sms" type="button">手机号登录</button>
-</div>
-<div id="panel-pw" class="panel on">
-  <input id="uname" autocomplete="username" placeholder="账号">
-  <input id="password" type="password" autocomplete="current-password" placeholder="密码">
-  <div class="row">
-    <input id="code2" maxlength="6" placeholder="图形验证码">
-    <img id="captcha2" alt="图形验证码" title="换一张">
-  </div>
-  <button id="go2" class="go" type="button">登录</button>
-</div>
-<div id="panel-sms" class="panel">
-  <input id="mobile" inputmode="numeric" maxlength="11" placeholder="手机号">
-  <div class="row">
-    <input id="code" maxlength="6" placeholder="图形验证码">
-    <img id="captcha" alt="图形验证码" title="换一张">
-  </div>
-  <div class="row">
-    <input id="sms" maxlength="8" placeholder="短信验证码">
-    <button id="send" class="send" type="button">获取短信</button>
-  </div>
-  <button id="go" class="go" type="button">登录</button>
-</div>
-<p id="said"></p>
-<script>
-  const $ = (id) => document.getElementById(id)
-  const told = $('said')
-  let token = ''
-  let token2 = ''
-  let tm = ''
-  let left = 0
-  const tell = (message) => { try { window.chrome.webview.postMessage(message) } catch (e) {} }
-  const say = (text) => { told.classList.remove('ok'); told.textContent = text || '' }
-  const done = (text) => { told.classList.add('ok'); told.textContent = text }
-
-  async function captcha(which) {
-    try {
-      const answer = await (await fetch('/kuwo/captcha')).json()
-      if (which === 2) { token2 = answer.token; $('captcha2').src = answer.image }
-      else { token = answer.token; $('captcha').src = answer.image }
-    } catch (e) { say('验证码取不到，点图片重试') }
-  }
-
-  function tick() {
-    const button = $('send')
-    if (left <= 0) { button.disabled = false; button.textContent = '获取短信'; return }
-    button.disabled = true
-    button.textContent = left + ' 秒后重发'
-    left -= 1
-    setTimeout(tick, 1000)
-  }
-
-  $('send').addEventListener('click', async () => {
-    say('')
-    const mobile = $('mobile').value.trim()
-    if (!/^1[3-9]\\d{9}$/.test(mobile)) { say('请填 11 位手机号'); return }
-    if (!$('code').value.trim()) { say('请填图形验证码'); return }
-    try {
-      const answer = await (await fetch('/kuwo/sms', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mobile, code: $('code').value.trim(), token }),
-      })).json()
-      if (answer.ok) { tm = answer.tm; left = 60; tick(); say('短信已发出') }
-      else { say(answer.error || '短信发不出，换张验证码再试'); captcha(1) }
-    } catch (e) { say('连不上去，稍后再试') }
-  })
-
-  $('go').addEventListener('click', async () => {
-    say('')
-    const mobile = $('mobile').value.trim()
-    const sms = $('sms').value.trim()
-    if (!mobile || !sms) { say('手机号和短信验证码都要填'); return }
-    $('go').disabled = true
-    try {
-      const answer = await (await fetch('/kuwo/login/mobile', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mobile, code: sms, tm }),
-      })).json()
-      if (answer.ok) { done('已登录' + (answer.nickname ? '：' + answer.nickname : '') + '，这个窗口马上关掉'); tell({ signedIn: true }) }
-      else { say(answer.error || '登录没通过'); captcha(1) }
-    } catch (e) { say('连不上去，稍后再试') }
-    $('go').disabled = false
-  })
-
-  $('go2').addEventListener('click', async () => {
-    say('')
-    if (!$('uname').value.trim() || !$('password').value) { say('账号和密码都要填'); return }
-    $('go2').disabled = true
-    try {
-      const answer = await (await fetch('/kuwo/login/password', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uname: $('uname').value.trim(), password: $('password').value, code: $('code2').value.trim(), token: token2 }),
-      })).json()
-      if (answer.ok) { done('已登录' + (answer.nickname ? '：' + answer.nickname : '') + '，这个窗口马上关掉'); tell({ signedIn: true }) }
-      else { say(answer.error || '登录没通过'); captcha(2) }
-    } catch (e) { say('连不上去，稍后再试') }
-    $('go2').disabled = false
-  })
-
-  $('tab-sms').addEventListener('click', () => {
-    $('tab-sms').classList.add('on'); $('tab-pw').classList.remove('on')
-    $('panel-sms').classList.add('on'); $('panel-pw').classList.remove('on')
-    if (!token) captcha(1)
-  })
-  $('tab-pw').addEventListener('click', () => {
-    $('tab-pw').classList.add('on'); $('tab-sms').classList.remove('on')
-    $('panel-pw').classList.add('on'); $('panel-sms').classList.remove('on')
-    if (!token2) captcha(2)
-  })
-  // 微信扫码：酷我官网这个弹窗里的「微信」就是这条链接（从它线上 `kw-www/dcc6cd7.js` 的 `wxLogin` 里抠出来的，
-  // `open.weixin.qq.com/connect/qrconnect?appid=wx41c1275bb3e28427`，回调经 `i.kuwo.cn` 转
-  // `www.kuwo.cn/callback`）。它官网是 `window.open` 弹窗 + opener 通信，这里没 opener，但账号 cookie 是
-  // 回调那几站自己写进 profile 的，宿主（`crates/host/src/lib.rs`）取出来交给这一层（`/kuwo/cookie`）。
-  $('wx').addEventListener('click', () => {
-    const hop = encodeURIComponent('http://i.kuwo.cn/US/platform/WeixinCallback.jsp?f=web&callbackUrl='
-      + encodeURIComponent('https://www.kuwo.cn/callback'))
-    location.href = 'https://open.weixin.qq.com/connect/qrconnect?appid=wx41c1275bb3e28427'
-      + '&response_type=code&scope=snsapi_login&redirect_uri=' + hop
-  })
-  $('captcha').addEventListener('click', () => captcha(1))
-  $('captcha2').addEventListener('click', () => captcha(2))
-  captcha(2)
-  fetch('/kuwo/health').then((answer) => answer.json()).then((answer) => {
-    if (answer.signedIn) { done('已登录' + (answer.nickname ? '：' + answer.nickname : '') + '，这个窗口马上关掉'); tell({ signedIn: true }); return }
-  }).catch(() => {})
-</script>
-"""
 
 # --- 分享链接：在 Windows 自己的窗口里贴，整张歌单收进来 ---------------------------------------------
 # 2026-12-11 玩家两次要：车机里那个输入框不好粘贴，「应该在 Windows 系统弹出个界面粘贴」。所以这一层自己

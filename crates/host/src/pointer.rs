@@ -94,6 +94,8 @@ pub struct WebArea<'a> {
     pub area: Rect,
     pub covers: &'a [Rect],
     pub zoom: f64,
+    /// Composition scale from the native WebView bounds to the visible frame.
+    pub scale: f32,
 }
 
 impl WebArea<'_> {
@@ -238,8 +240,8 @@ impl Pointer {
                             let _ = web.view.focus();
                         }
                         let at = POINT {
-                            x: (self.x - web.area.x).round() as i32,
-                            y: (self.y - web.area.y).round() as i32,
+                            x: ((self.x - web.area.x) / web.scale).round() as i32,
+                            y: ((self.y - web.area.y) / web.scale).round() as i32,
                         };
                         let _ = web.view.send_mouse(MOVE, keys, 0, at);
                         let _ = web.view.send_mouse(kind, keys, data, at);

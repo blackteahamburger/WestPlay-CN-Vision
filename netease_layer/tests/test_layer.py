@@ -88,13 +88,13 @@ class BundledServiceTests(unittest.TestCase):
         with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
             connection.request("GET", route)
             response = connection.getresponse()
-            self.assertEqual(response.status, 200)
             body = response.read()
             if route == "/kuwo/login":
-                self.assertEqual(response.headers.get_content_type(), "text/html")
-                self.assertIn(b'id="wx"', body)
-                self.assertIn(b'id="tab-sms"', body)
+                self.assertEqual(response.status, 303)
+                self.assertEqual(response.getheader("Location"), "https://www.kuwo.cn/")
+                self.assertEqual(body, b"")
             else:
+                self.assertEqual(response.status, 200)
                 self.assertTrue(json.loads(body)["ok"])
 
 
