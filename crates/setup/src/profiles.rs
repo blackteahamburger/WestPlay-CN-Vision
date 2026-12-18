@@ -239,6 +239,9 @@ pub struct GpsReceiver {
     pub mirrors: Vec<[u32; 2]>,
     pub navigation: bool,
     pub splash: String,
+    /// Time for the vehicle's own welcome animation after the electrics switch on.
+    #[serde(default)]
+    pub startup_delay_ms: u16,
     /// Decoded and validated from this same package, never from a JSON path.
     #[serde(skip)]
     pub logo: Option<Vec<u8>>,
@@ -705,6 +708,10 @@ mod tests {
         let parse = |value| gps_receiver(&package, "example.car", value);
         let valid = parse(declaration()).unwrap();
         assert!(valid.navigation && valid.mirrors.is_empty() && valid.logo.is_none());
+        assert_eq!(valid.startup_delay_ms, 0);
+        let mut delayed = declaration();
+        delayed["startup_delay_ms"] = json!(3200);
+        assert_eq!(parse(delayed).unwrap().startup_delay_ms, 3200);
         for field in ["controllers", "navigation", "splash"] {
             let mut value = declaration();
             value.as_object_mut().unwrap().remove(field);
@@ -720,6 +727,8 @@ mod tests {
             ("mirrors", json!(null)),
             ("navigation", json!("true")),
             ("splash", json!("other")),
+            ("startup_delay_ms", json!(-1)),
+            ("startup_delay_ms", json!(65536)),
             ("logo", json!("some/path.png")),
         ] {
             let mut value = declaration();

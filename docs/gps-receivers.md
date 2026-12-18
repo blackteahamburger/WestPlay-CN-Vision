@@ -49,6 +49,7 @@ At the package root, create `westplay/receivers.json` in UTF-8. The following en
 - `mirrors` is optional and defaults to an empty list. Include the generated pair for every mirror size used by the vehicle.
 - `navigation` is a required boolean. Set it to `true` when the controller has a working navigation page underneath. The vehicle icon reveals that page and W returns to WestPlay. Set it to `false` for a display with no navigation page.
 - `splash` is required and independent of navigation. Choose one of the startup behaviours below.
+- `startup_delay_ms` is optional and defaults to zero. Set it to the length of a native welcome animation in milliseconds. After the electrics switch on, WestPlay waits for this interval before starting its intro and enabling the cluster and cabin displays. The timer stops while the game is paused. An engine start on the same power cycle does not reset the timer.
 
 Combine pairs for the same role in one array. Screens with the same role and encoded ratio can share one pair and material. For a controller and mirror with identical proportions, generate both roles separately. Their DDS sizes differ. The registry identifies a display by size within the active vehicle, so two simultaneously fitted screens using the controller material cannot be distinguished.
 

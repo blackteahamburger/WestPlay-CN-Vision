@@ -429,6 +429,9 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
     // what to draw through the page's own localStorage (`westplay-cluster`). Its page is the installed cabin
     // folder's beside `cabin.html`: a dev host's URL or HTML has none.
     let mut cluster_view: Option<OffscreenWebView> = None;
+    let mut cluster_visible = false;
+    let mut welcome = NativeWelcome::default();
+    let mut waiting_for_welcome = false;
     match &config.content {
         Content::Url(url) => webview.navigate(url)?,
         Content::Html(html) => webview.navigate_to_string(html)?,
@@ -787,6 +790,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             }
             if let Err(error) = view.reload() {
                 log!("cluster: unable to reload its page: {error}");
+                cluster_visible = false;
                 host.cluster_enabled.store(0, Ordering::Release);
                 let _ = stage.show_cluster(false);
                 let _ = stage.remove_cluster(view);
@@ -797,9 +801,9 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             startup_pending = log_startup(&bridge, pipeline.as_ref(), screen_frame_before);
         }
 
-        // WestPlay's frames go to the truck's screen while the host runs (the page, open or closed, is
-        // what shows there).
-        host.screen_enabled.store(1, Ordering::Release);
+        // Keep the original animation visible. Both pages resume on the same power edge.
+        host.screen_enabled.store(u32::from(!waiting_for_welcome), Ordering::Release);
+        host.cluster_enabled.store(u32::from(cluster_visible && !waiting_for_welcome), Ordering::Release);
         if let Some(open) = config.open_request.take() {
             let _ = webview.post_json(&westplay_message(open));
         }
@@ -1157,6 +1161,8 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             let running = is_running(bridge.bridge().plugin.pid.load(Ordering::Relaxed));
             if running != game_running {
                 game_running = running;
+                welcome = NativeWelcome::default();
+                waiting_for_welcome = false;
                 if running {
                     // The page drops its screen state on exit. Resend the full
                     // snapshot on reconnect even when the same truck returns.
@@ -1408,8 +1414,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 log!("cluster: unable to change visibility: {error}");
                 shown = false;
             }
-            let visible = stage.show_cluster(shown).is_ok() && shown;
-            host.cluster_enabled.store(u32::from(visible), Ordering::Release);
+            cluster_visible = stage.show_cluster(shown).is_ok() && shown;
             // The screen's refresh rate (Settings › Appearance): what the capture publishes at from here on, and what
             // the pages on the stage are drawn at (the others at their own few frames a second, webview.rs).
             let rate = config.settings.get().screen.refresh_rate;
@@ -3188,6 +3193,10 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 }
                 player_watch.truck(truck);
                 let changed = vehicle_changed(&mut last_vehicle, truck);
+                if changed {
+                    welcome = NativeWelcome::default();
+                    waiting_for_welcome = false;
+                }
                 let message = serde_json::json!({ "type": "truck", "data": truck, "vehicleChanged": changed });
                 let _ = webview.post_json(&message.to_string());
             }
@@ -3275,11 +3284,21 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             if game_running
                 && let Some(telemetry) = plugin.telemetry.read()
                 && (!telemetry.electric_enabled || current_profile)
-                && last_telemetry != Some(telemetry)
             {
-                last_telemetry = Some(telemetry);
-                let message = serde_json::json!({ "type": "telemetry", "data": telemetry });
-                let _ = webview.post_json(&message.to_string());
+                let delay = last_vehicle.as_ref().and_then(|v| {
+                    let id = v.id.as_str();
+                    receivers.get(id.strip_prefix("vehicle.").unwrap_or(id))
+                }).map_or(0, |receiver| receiver.startup_delay_ms);
+                let waiting = welcome.waiting(delay, &telemetry, Instant::now());
+                if last_telemetry != Some(telemetry) || waiting != waiting_for_welcome {
+                    last_telemetry = Some(telemetry);
+                    waiting_for_welcome = waiting;
+                    // Keep the actual telemetry for audio and camera tracking. The cabin's
+                    // own intro only starts when it can be seen on the vehicle.
+                    let page = Telemetry { electric_enabled: telemetry.electric_enabled && !waiting, ..telemetry };
+                    let message = serde_json::json!({ "type": "telemetry", "data": page });
+                    let _ = webview.post_json(&message.to_string());
+                }
             }
         }
 
@@ -4068,6 +4087,35 @@ fn screen_message(layout: u32, bundled: &[([u32; 2], bool)]) -> String {
         message["tablet"] = false.into();
     }
     message.to_string()
+}
+
+/// Some vehicles play their own welcome animation on the dashboard glass.
+/// Arm on a real off state so attaching to a running truck does not replay it.
+#[derive(Default)]
+struct NativeWelcome {
+    armed: bool,
+    elapsed: Duration,
+    last: Option<Instant>,
+}
+
+impl NativeWelcome {
+    fn waiting(&mut self, delay_ms: u16, telemetry: &Telemetry, now: Instant) -> bool {
+        if !telemetry.electric_enabled {
+            *self = Self { armed: true, ..Self::default() };
+            return delay_ms != 0;
+        }
+        if !self.armed || delay_ms == 0 {
+            self.armed = false;
+            return false;
+        }
+        if telemetry.paused {
+            self.last = None;
+        } else if let Some(previous) = self.last.replace(now) {
+            self.elapsed += now.saturating_duration_since(previous);
+        }
+        self.armed = self.elapsed < Duration::from_millis(u64::from(delay_ms));
+        self.armed
+    }
 }
 
 /// The plugin knows only the current vehicle's explicitly registered texture
@@ -5055,12 +5103,48 @@ mod tests {
     }
 
     #[test]
+    fn native_welcome_follows_the_power_cycle_and_freezes_in_the_menu() {
+        use super::{Duration, Instant, NativeWelcome, Telemetry};
+        let start = Instant::now();
+        let sample = |ms, electric_enabled, engine_enabled, paused| {
+            (Telemetry { electric_enabled, engine_enabled, paused, ..Default::default() }, start + Duration::from_millis(ms))
+        };
+        let mut timer = NativeWelcome::default();
+        let mut waiting = |ms, on, engine, paused, delay| {
+            let (t, now) = sample(ms, on, engine, paused);
+            timer.waiting(delay, &t, now)
+        };
+        assert!(!waiting(0, true, true, false, 3200)); // already powered
+        assert!(waiting(10, false, false, false, 3200));
+        assert!(waiting(20, true, false, false, 3200));
+        assert!(waiting(3219, true, false, false, 3200));
+        assert!(!waiting(3220, true, false, false, 3200));
+        assert!(!waiting(3250, true, true, false, 3200));
+        assert!(waiting(3300, false, false, false, 3200));
+        assert!(waiting(3400, true, false, false, 3200));
+        assert!(waiting(4400, true, true, false, 3200));
+        assert!(waiting(4500, true, true, true, 3200));
+        assert!(waiting(9000, true, true, false, 3200));
+        assert!(waiting(11199, true, true, false, 3200));
+        assert!(!waiting(11200, true, true, false, 3200));
+        assert!(waiting(12000, false, false, false, 3200));
+        assert!(waiting(12100, true, false, false, 3200));
+        assert!(waiting(14500, false, false, false, 3200));
+        assert!(waiting(14700, true, false, false, 3200));
+        assert!(waiting(16600, true, false, false, 3200));
+        assert!(!waiting(16700, true, false, false, 0)); // changed vehicle
+        assert!(!waiting(17000, false, false, false, 0));
+        assert!(!waiting(17050, true, false, false, 0));
+    }
+
+    #[test]
     fn only_ui_capabilities_and_selected_artwork_go_to_the_page() {
         let profiles = [("example.car".into(), westplay_setup::profiles::GpsReceiver {
             controllers: vec![[1301, 750]],
             mirrors: vec![],
             navigation: true,
             splash: "custom".into(),
+            startup_delay_ms: 3200,
             logo: Some(b"abc".to_vec()),
         })].into();
         assert_eq!(
@@ -5105,6 +5189,7 @@ mod tests {
             mirrors: vec![mirror.texture().into()],
             navigation: false,
             splash: "skip".into(),
+            startup_delay_ms: 0,
             logo: None,
         };
         let profiles = [("example.car".into(), entry)].into();
