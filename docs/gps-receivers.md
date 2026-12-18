@@ -9,7 +9,19 @@
 
 The table assumes both groups are fitted and supported. If only one group is available, it shows WestPlay with either setting. Looking away does not transfer control. A display can show its original navigation only when the underlying map is present.
 
-The bundled GPS accessories use the original tablet priority group. Their fitted page keeps the phone's proportions and high-resolution textures. With several devices in the same group, the game scales a single page, including video, buttons and pointer. A fitted GPS page takes priority over the fixed tablet page. Different aspect ratios can stretch the picture. The instrument cluster remains separate.
+The tablet group selects one controller in this order.
+
+1. A standalone WestPlay Tablet.
+2. A GPS tablet.
+3. A landscape GPS phone.
+4. A portrait GPS phone.
+5. A legacy GPS without a measured screen.
+
+The bundled layouts distinguish landscape tablets up to 16∶9 from wider phones. Within each class the closest match to the original tablet aspect ratio wins, followed by the lowest screen code. Draw order does not affect the result once the devices are known. Removing the controller hands control to the next available device.
+
+All screens in the active group stretch the same frame, including video, buttons and pointer, to fill their own surfaces. A single phone keeps its fitted page. When a standalone tablet is present, it supplies the original 1280 × 898 page. A different aspect ratio on a second screen can distort the picture. The instrument cluster remains separate.
+
+WestPlay renders its phone display on a separate surface. The Workshop accessory keeps its own GPS definition, render target size and original texture.
 
 On a vehicle display with navigation, the vehicle button reveals the underlying map and W returns to WestPlay. The tablet group has no vehicle button. Switching groups opens WestPlay on the selected display. The cursor is visible only while interaction is active.
 

@@ -289,7 +289,7 @@ struct Controller {
     vehicle: String,
     owner: Option<usize>,
     primary: Option<usize>,
-    tablet: Option<usize>,
+    tablets: Vec<usize>,
     fallback: Option<usize>,
     managed: bool,
 }
@@ -304,14 +304,19 @@ impl Controller {
             self.primary = None;
             self.fallback = None;
         }
-        for (slot, tablet) in [(&mut self.primary, false), (&mut self.tablet, true), (&mut self.fallback, false)] {
+        self.tablets.retain(|&layout| {
+            Receiver::from_index(layout).is_none_or(|r| registry.contains(r) && registry.is_tablet(r))
+        });
+        for slot in [&mut self.primary, &mut self.fallback] {
             if let Some(r) = slot.and_then(Receiver::from_index)
-                && (!registry.contains(r) || registry.is_tablet(r) != tablet)
+                && (!registry.contains(r) || registry.is_tablet(r))
             {
                 *slot = None;
             }
         }
-        if self.owner.is_some() && ![self.primary, self.tablet, self.fallback].contains(&self.owner) {
+        if let Some(owner) = self.owner
+            && self.primary != self.owner && self.fallback != self.owner && !self.tablets.contains(&owner)
+        {
             self.owner = None;
             return true;
         }
@@ -320,7 +325,8 @@ impl Controller {
 
     /// A released view is evidence of removal. Merely looking away is not.
     fn forget(&mut self, layout: usize) {
-        for slot in [&mut self.primary, &mut self.tablet, &mut self.fallback] {
+        self.tablets.retain(|&screen| screen != layout);
+        for slot in [&mut self.primary, &mut self.fallback] {
             if *slot == Some(layout) {
                 *slot = None;
             }
@@ -331,10 +337,11 @@ impl Controller {
     /// yield to a real controller or tablet, even when it draws later.
     fn observe(&mut self, layout: usize, tablet: bool, tablet_first: bool) -> bool {
         if tablet {
-            // A phone and the standalone tablet used to share one texture.
-            // Prefer the fitted page over a fixed one in either draw order.
-            if self.tablet.is_none_or(|old| Receiver::from_index(old).is_none() && Receiver::from_index(layout).is_some()) {
-                self.tablet = Some(layout);
+            // Reorder only on installation. Keep backups when the player
+            // turns away or changes the preference while outside the cab.
+            if !self.tablets.contains(&layout) {
+                self.tablets.push(layout);
+                self.tablets.sort_unstable_by_key(|&screen| tablet_priority(screen));
             }
         } else if portable_layout(layout) {
             self.fallback.get_or_insert(layout);
@@ -343,18 +350,19 @@ impl Controller {
         }
         // Give the preferred screen a complete first pass before falling
         // back. A preferred screen drawn later can still take over.
-        let preferred = if tablet_first { self.tablet } else { self.primary };
-        if self.owner.is_some() || preferred.is_some() {
+        let preferred = if tablet_first { !self.tablets.is_empty() } else { self.primary.is_some() };
+        if self.owner.is_some() || preferred {
             self.select(tablet_first);
         }
         self.owner == Some(layout)
     }
 
     fn select(&mut self, tablet_first: bool) {
+        let portable = self.tablets.first().copied();
         self.owner = if tablet_first {
-            self.tablet.or(self.primary)
+            portable.or(self.primary)
         } else {
-            self.primary.or(self.tablet)
+            self.primary.or(portable)
         }
         .or(self.fallback);
     }
@@ -362,8 +370,27 @@ impl Controller {
     /// Original WestPlay has two mutually exclusive groups. Separate
     /// textures change the glass dimensions, never which group is active.
     fn shows(&self, tablet: bool) -> bool {
-        self.owner.is_some() && tablet == (self.owner == self.tablet)
+        self.owner.is_some() && tablet == (self.owner == self.tablets.first().copied())
     }
+}
+
+/// Use the visible page ratio, never the padded texture dimensions. The
+/// bundled GPS tablets are at most 16:9 and the landscape phones are wider.
+/// Break ties by the stable screen code, independent of load and draw order.
+fn tablet_priority(layout: usize) -> (u8, u64, u32) {
+    let code = westplay_shared::screen_code(layout);
+    let tablet = westplay_shared::tablet_layout();
+    if layout == tablet {
+        return (0, 0, code);
+    }
+    let Some(receiver) = Receiver::from_index(layout) else {
+        return (4, 0, code); // Legacy GPS without a measured screen.
+    };
+    let page = receiver.place();
+    let (w, h) = (u64::from(page.width), u64::from(page.height));
+    let class = if w < h { 3 } else if w * 9 > h * 16 { 2 } else { 1 };
+    let delta = (w * u64::from(westplay_shared::page_height(tablet))).abs_diff(h * u64::from(SCREEN_WIDTH));
+    (class, delta * 1_000_000 / h, code)
 }
 
 fn is_tablet(layout: usize, registry: Option<&Registry>) -> bool {
@@ -1144,10 +1171,46 @@ mod tests {
                             assert!(!s.observe(secondary, false, prefer));
                             assert_eq!(s.shows(false), !prefer);
                             assert_eq!(s.shows(true), prefer);
-                            assert_eq!(s.owner, Some(if prefer { phone } else { main }));
+                            assert_eq!(s.owner, Some(if prefer { fixed } else { main }));
                         }
+                        s.forget(fixed);
+                        s.select(true);
+                        assert_eq!(s.owner, Some(phone));
+                        assert!(s.shows(true) && !s.shows(false));
+                        assert!(s.observe(fixed, true, true));
+                        assert!(!s.observe(phone, true, true));
+                        assert_eq!(s.owner, Some(fixed));
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn portable_control_follows_device_priority_even_if_the_backup_is_out_of_view() {
+        let tablet = westplay_shared::tablet_layout();
+        let wide = index(16, 10, true);
+        let near = index(4, 3, true);
+        let phone = index(19, 9, true);
+        let tall = index(9, 19, true);
+        let order = [tablet, near, wide, phone, tall];
+        for mut draw in [order, [tall, wide, phone, tablet, near]] {
+            for _ in 0..draw.len() {
+                draw.rotate_left(1);
+                let mut s = Controller::default();
+                for &layout in draw.iter().chain(&draw) {
+                    s.observe(layout, true, true);
+                }
+                s.observe(0, false, true);
+                for screen in order {
+                    s.select(false);
+                    assert_eq!(s.owner, Some(0));
+                    s.select(true);
+                    assert_eq!(s.owner, Some(screen));
+                    s.forget(screen);
+                }
+                s.select(true);
+                assert_eq!(s.owner, Some(0));
             }
         }
     }
