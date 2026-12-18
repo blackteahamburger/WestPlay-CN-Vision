@@ -69,8 +69,6 @@ impl Service {
 
     fn viewport(self) -> (i32, i32) {
         signin::login_viewport(self.site()).unwrap_or(match self {
-            // The 900-pixel login card sits inside a fixed 1100-pixel wrapper.
-            Self::Bilibili => (1120, 600),
             Self::AppleMusic => (800, 660),
             _ => (470, 600),
         })
@@ -212,7 +210,7 @@ impl Login {
         environment: Result<ICoreWebView2Environment, webview::Error>,
     ) -> Self {
         let site = service.site();
-        let page = environment.and_then(|env| Page::new(stage, cabin, env, site.page_says));
+        let page = environment.and_then(|env| Page::new(stage, cabin, env, site.startup_script()));
         let mut pages = Vec::new();
         if let Ok(page) = page {
             // These dedicated profiles may still hold cookies after the player signed
@@ -461,6 +459,7 @@ mod tests {
             assert!(expected.site().sign_in.starts_with("https://"));
         }
         assert_eq!(Service::requested(&PageMessage::Ready), None);
+        assert_eq!(Some(Service::Bilibili.viewport()), signin::login_viewport(&signin::BILIBILI));
         assert_eq!(Service::Kugou.site().sign_in, "https://www.kugou.com/");
         assert_eq!(Service::Kugou.app(), "kugou");
         assert_eq!(Service::Kuwo.site().sign_in, "https://www.kuwo.cn/");

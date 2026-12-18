@@ -64,6 +64,21 @@ pub struct Site {
     pub cookie_origins: &'static [&'static str],
 }
 
+impl Site {
+    fn bilibili_login(&self) -> bool {
+        self.home == BILIBILI.home && !self.signing_out
+    }
+
+    /// Bilibili only needs layout help. Its redirect still signals a successful sign-in.
+    pub(crate) fn startup_script(&self) -> Option<&'static str> {
+        if self.bilibili_login() {
+            Some(include_str!("bilibili_sign_in.js"))
+        } else {
+            self.page_says
+        }
+    }
+}
+
 /// Google's sign-in for YouTube, coming back to YouTube once signed in (through YouTube's own `/signin`, which
 /// sets its cookies on the way).
 pub const YOUTUBE: Site = Site {
@@ -149,9 +164,10 @@ pub const KUWO: Site = Site {
 const CLASS: windows::core::PCWSTR = w!("WestPlaySignIn");
 const SIZE: (i32, i32) = (520, 760);
 
-/// Fixed-size dialogs on the official music sites, including their close buttons, in CSS pixels.
+/// Minimum sign-in content area in CSS pixels, shared by the desktop and cabin.
 pub(crate) fn login_viewport(site: &Site) -> Option<(i32, i32)> {
     match site.home {
+        _ if site.bilibili_login() => Some((452, 544)),
         "https://music.163.com/" => Some((584, 480)),
         "https://y.qq.com/" => Some((768, 568)),
         "https://www.kugou.com/" => Some((490, 432)),
@@ -352,9 +368,7 @@ impl SignInWindow {
         // SAFETY: the handler and the token are locals for the call; WebView2 keeps its own reference to the handler.
         unsafe { webview.add_NavigationCompleted(&handler, &mut token)? };
 
-        // A site whose page says it's signed in: its script, and what it says.
-        let said = Rc::new(Cell::new(false));
-        if let Some(script) = site.page_says {
+        if let Some(script) = site.startup_script() {
             let target = webview.clone();
             let script = HSTRING::from(script);
             AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
@@ -366,6 +380,9 @@ impl SignInWindow {
                 }),
                 Box::new(|error, _id| error),
             )?;
+        }
+        let said = Rc::new(Cell::new(false));
+        if site.page_says.is_some() {
             let heard = said.clone();
             let handler = WebMessageReceivedEventHandler::create(Box::new(move |_webview, args| {
                 if let Some(args) = args {
@@ -769,6 +786,15 @@ mod tests {
         // Only YouTube itself, not an address mentioning it.
         assert_eq!(progress_at(&YOUTUBE, "https://evil.example/?https://www.youtube.com/"), Progress::Signing);
         assert_eq!(progress_at(&YOUTUBE, ""), Progress::Signing);
+    }
+
+    #[test]
+    fn bilibili_layout_keeps_redirect_sign_in() {
+        assert!(BILIBILI.startup_script().is_some());
+        assert!(BILIBILI.page_says.is_none());
+        assert_eq!(progress_at(&BILIBILI, BILIBILI.sign_in), Progress::Signing);
+        assert_eq!(progress_at(&BILIBILI, BILIBILI.home), Progress::SignedIn);
+        assert!(YOUTUBE.startup_script().is_none());
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import appleMusic from '../../crates/host/src/apple_music.js?raw'
 import appleMusicSignIn from '../../crates/host/src/apple_music_sign_in.js?raw'
 import bilibili from '../../crates/host/src/bilibili.js?raw'
+import bilibiliSignIn from '../../crates/host/src/bilibili_sign_in.js?raw'
 import qqMusic from '../../crates/host/src/qq_music.js?raw'
 import qqSignIn from '../../crates/host/src/qq_music_sign_in.js?raw'
 import neteaseSignIn from '../../crates/host/src/netease_sign_in.js?raw'
@@ -29,6 +30,7 @@ const AS_RUN: Record<string, string[]> = {
   'YouTube Music': [cabSound, youtubeMusic],
   Spotify: [cabSound, spotify],
   "Apple Music's sign-in": [appleMusicSignIn],
+  'Bilibili sign-in': [loginField, bilibiliSignIn],
   'KuGou sign-in': [loginField, kugouSignIn],
   'Kuwo sign-in': [loginField, kuwoSignIn],
   'NetEase sign-in': [neteaseSignIn],
