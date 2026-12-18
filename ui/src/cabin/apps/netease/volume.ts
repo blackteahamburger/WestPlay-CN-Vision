@@ -58,8 +58,9 @@ export function toggleMute(volume: Volume): Volume {
  * that (the very first song, nothing kept), a volume already in play is a better start than the default — and
  * still not theirs, so a later message may say again, never step it.
  */
-export function hears(volume: Volume, said: number | null): Volume {
-  if (volume.mine || said === null || !Number.isFinite(said)) return volume
+export function hears(volume: Volume, said: number | null, fade = 1): Volume {
+  // During a fade the element echoes the scaled level, including zero when a pause finishes.
+  if (fade !== 1 || volume.mine || said === null || !Number.isFinite(said)) return volume
   return { level: clampVolume(said), mine: false }
 }
 

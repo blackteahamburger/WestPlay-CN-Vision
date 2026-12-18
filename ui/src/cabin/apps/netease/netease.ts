@@ -763,8 +763,9 @@ export function followSound(): () => void {
       // The element only echoes what it was given: taken as the player's own, the bar stepped a little with every
       // message — the owner's report against the other players. `hears` keeps their choice the authority, so the
       // one volume the element's echo can move is the one before they've chosen anything.
-      const volume = hears(useNetease.getState().volume, level)
-      if (volume !== useNetease.getState().volume) useNetease.setState({ volume })
+      const state = useNetease.getState()
+      const volume = hears(state.volume, level, state.fade)
+      if (volume !== state.volume) useNetease.setState({ volume })
     },
   })
   // Only stop telling; the sound plays on (its window in the cab coming and going isn't the song ending).
