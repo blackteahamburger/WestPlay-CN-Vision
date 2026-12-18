@@ -23,37 +23,6 @@ fn phone_ui(value: &str) -> bool {
     )
 }
 
-/// A file can also contain clocks, wallpapers and off states. Preserve every
-/// byte outside the size field of a complete, recognized phone GPS unit.
-fn sharpen(text: &str) -> Option<String> {
-    let mut output = text.to_owned();
-    let mut in_unit = false;
-    let mut gps = false;
-    let mut size = None;
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if trimmed.starts_with("accessory_hookup_int_ui_data ") {
-            in_unit = true;
-            gps = false;
-            size = None;
-        } else if in_unit && trimmed == "}" {
-            if gps && let Some(at) = size {
-                output.replace_range(at..at + "(1024, 1024)".len(), "(2048, 2048)");
-            }
-            in_unit = false;
-        } else if in_unit && let Some((field, value)) = trimmed.split_once(':') {
-            match (field.trim(), value.trim()) {
-                ("ui_path", path) => gps = phone_ui(path),
-                ("ui_drawable_size", "(1024, 1024)") => size = line.find("(1024, 1024)").map(|i| offset + i),
-                _ => {}
-            }
-        }
-        offset += line.len();
-    }
-    (output != text).then_some(output)
-}
-
 fn definition(path: &str) -> bool {
     path.starts_with(ROOT) && path.ends_with(".sui") && !path.contains("..") && !path.contains('\\')
 }
@@ -210,10 +179,9 @@ pub(super) fn overrides(kind: Kind, workshop: Option<&Path>) -> Vec<(String, Vec
     for path in paths {
         let Some(bytes) = read(&mut zip, &path, 1_048_576) else { continue };
         let Ok(text) = std::str::from_utf8(&bytes) else { continue };
+        // Leave the accessory's SUI and native GPS render target at the
+        // Workshop size. WestPlay's direct glass has its own resolution.
         displays.scan(text, &sizes);
-        if let Some(fitted) = sharpen(text) {
-            files.push((path, fitted.into_bytes()));
-        }
     }
     displays.build(&mut zip, &mut files);
     files
@@ -279,21 +247,30 @@ mod tests {
     }
 
     #[test]
-    fn raises_only_complete_phone_gps_units_and_preserves_the_script_and_uvs() {
-        let unit = |page: &str| {
-            format!(
-                "accessory_hookup_int_ui_data : example.part\r\n{{\r\n  ui_path: \"/ui/dashboard/{page}.sii\"\r\n  ui_drawable_size: (1024, 1024)\r\n}}\r\n"
-            )
+    fn leave_the_original_gps_drawable_to_the_workshop_and_detect_old_size_overrides() {
+        let root = std::env::temp_dir().join(format!("westplay-phone-gps-{}", std::process::id()));
+        let item = root.join(ITEM);
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&item).unwrap();
+        std::fs::write(item.join("versions.sii"), "package_name: \"phones\"\n").unwrap();
+        let package = |size| {
+            let unit = format!(
+                "accessory_hookup_int_ui_data : gps.addon_hookup\n{{\n ui_path: \"/ui/dashboard/gps_v_apple.sii\"\n ui_drawable_size: ({size}, {size})\n}}\n"
+            );
+            super::super::zip(&[(format!("{ROOT}phone.sui"), unit.into_bytes())])
         };
-        let wallpaper = unit("slp_apple");
-        let tablet = unit("gps_ipad");
-        let h = unit("gps_h_apple");
-        let v = unit("gps_v_sams");
-        let text = format!("{wallpaper}{h}{tablet}{v}");
-        let fixed = sharpen(&text).unwrap();
-        assert_eq!(fixed, format!("{wallpaper}{}{tablet}{}", h.replace("1024", "2048"), v.replace("1024", "2048")));
-        assert_eq!(sharpen(&fixed), None);
-        assert_eq!(sharpen(h.trim_end().trim_end_matches('}')), None);
-        assert_eq!(sharpen(&h.replace("1024", "4096")), None);
+        let source = item.join("phones.zip");
+        std::fs::write(&source, package(1024)).unwrap();
+        assert!(overrides(Kind::Ets2, Some(&root)).is_empty());
+        let archive = root.join("westplay.scs");
+        std::fs::write(&archive, package(2048)).unwrap();
+        assert!(!phone_screens_current(Kind::Ets2, Some(&root), &archive));
+        std::fs::write(&archive, super::super::zip(&[])).unwrap();
+        assert!(phone_screens_current(Kind::Ets2, Some(&root), &archive));
+        std::fs::remove_file(archive).unwrap();
+        std::fs::remove_file(source).unwrap();
+        std::fs::remove_file(item.join("versions.sii")).unwrap();
+        std::fs::remove_dir(item).unwrap();
+        std::fs::remove_dir(root).unwrap();
     }
 }
