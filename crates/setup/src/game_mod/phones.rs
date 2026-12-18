@@ -59,7 +59,8 @@ fn definition(path: &str) -> bool {
 }
 
 const MODELS: &str = "vehicle/truck/upgrade/interior_decors/toystand/";
-const OFF: &str = "material/ui/westplay/gps_off.dds";
+// Also consider obsolete placeholder files when validating an existing installation.
+const OLD_OFF: &str = "material/ui/westplay/gps_off.dds";
 
 fn read(zip: &mut ZipArchive<File>, path: &str, limit: u64) -> Option<Vec<u8>> {
     let mut entry = zip.by_name(path).ok()?;
@@ -167,20 +168,15 @@ impl Displays {
                 let target = format!("/{}/flex_{w}_{h}.tobj", super::SCREEN_DIR);
                 crate::tablet::screen_material(&target).replace("dif.lum.rfx", "dif.lum.over.rfx").into_bytes()
             });
-            // The accessory's texture object is the drawable's name. In the
-            // shop it falls back to this black image. Keep the original DDS
-            // itself untouched, as live navigation uses it for its backdrop.
-            extra.entry(texture).or_insert_with(|| super::tobj(&format!("/{OFF}")));
+            // Keep the Workshop texture object and DDS intact. The game's
+            // native GPS drawable uses the original material under the glass.
         }
-        if !extra.is_empty() {
-            files.push((OFF.into(), super::screen_dds(16, 16, &[0, 0, 0, 255].repeat(256))));
-            files.extend(extra);
-        }
+        files.extend(extra);
     }
 }
 
 fn generated(path: &str) -> bool {
-    path == OFF
+    path == OLD_OFF
         || path.starts_with("material/ui/westplay/glass_")
         || (path.starts_with(MODELS)
             && (path.ends_with("_gps.pmd") || path.ends_with("_gps.pmg") || path.ends_with(".tobj")))

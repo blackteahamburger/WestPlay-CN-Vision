@@ -53,6 +53,7 @@ const STALE_AFTER_FRAMES: u64 = 600;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Contents {
     Initial,
+    Preview,
     Transparent,
     Page { generation: u32, version: u64, top: u32 },
 }
@@ -590,7 +591,11 @@ unsafe fn refresh(context: &ID3D11DeviceContext, texture: ID3D11Texture2D, heigh
         let portable = portable_layout(layout);
         let tablet = is_tablet(layout, registry.as_ref());
         if accessory_preview(tablet, receiver.is_some(), crate::telemetry::paused()) {
-            screen.present(context, &device, &mut state.transparent, None);
+            if tablet && receiver.is_some() {
+                screen.preview(context);
+            } else {
+                screen.present(context, &device, &mut state.transparent, None);
+            }
             return;
         }
         let adaptive = receiver.is_some();
@@ -658,7 +663,7 @@ impl State {
     /// Called on the render thread with a texture bound to this context.
     unsafe fn revoke(&mut self, context: &ID3D11DeviceContext, texture: &ID3D11Texture2D) {
         let Some(screen) = self.screens.iter_mut().find(|s| s.texture.as_raw() == texture.as_raw()) else { return };
-        if !matches!(screen.contents, Contents::Page { .. }) {
+        if !matches!(screen.contents, Contents::Page { .. } | Contents::Preview) {
             return;
         }
         // SAFETY: retained textures belong to their original device. A new
@@ -674,6 +679,26 @@ impl State {
 }
 
 impl ScreenTexture {
+    /// Hide the unpowered phone's white preview on the added glass only.
+    /// The first normal draw replaces it with a page or a transparent overlay.
+    ///
+    /// # Safety
+    /// The context and this adaptive tablet belong to the same live device.
+    unsafe fn preview(&mut self, context: &ID3D11DeviceContext) {
+        if self.contents == Contents::Preview {
+            return;
+        }
+        const WIDTH: u32 = SCREEN_WIDTH + 1;
+        const HEIGHT: u32 = SCREEN_HEIGHT + 1;
+        static BLACK: LazyLock<Vec<u32>> = LazyLock::new(|| vec![0xff00_0000; (WIDTH * HEIGHT) as usize]);
+        let area = D3D11_BOX { right: WIDTH, bottom: HEIGHT, back: 1, ..Default::default() };
+        // SAFETY: every adaptive display has a one-texel filter border.
+        unsafe {
+            context.UpdateSubresource(&self.texture, 0, Some(&area), BLACK.as_ptr().cast(), WIDTH * 4, 0);
+        }
+        self.contents = Contents::Preview;
+    }
+
     /// # Safety
     /// The context, screen, cached source and frame must belong to this device.
     /// The frame holds one controller page and one cluster page.
@@ -1278,6 +1303,17 @@ mod tests {
                     context.Unmap(&staging, 0);
                 }
 
+                if receiver.is_some_and(|r| r.mirror) {
+                    display.preview(&context);
+                    display.preview(&context);
+                    context.CopyResource(&staging, &screen);
+                    context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
+                    for y in 0..rows {
+                        let row = (mapped.pData as *const u8).add((mapped.RowPitch * y) as usize).cast::<u32>();
+                        assert!(std::slice::from_raw_parts(row, columns).iter().all(|&p| p == 0xff00_0000));
+                    }
+                    context.Unmap(&staging, 0);
+                }
                 // A profile can withdraw an address without unloading its DDS.
                 state.screens.push(display);
                 state.revoke(&context, &screen);
