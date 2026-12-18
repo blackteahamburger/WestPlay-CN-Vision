@@ -173,7 +173,7 @@ pub fn portable_layout(index: usize) -> bool {
     if let Some(r) = AdaptiveReceiver::from_index(index) {
         return r.mirror;
     }
-    index == TABLET_INDEX
+    index == TABLET_INDEX || layout_id(index) == Some("gps-compat")
 }
 
 #[cfg(test)]

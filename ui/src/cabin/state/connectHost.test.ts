@@ -383,11 +383,11 @@ describe('connectHost', () => {
     webview.send({ type: 'westplay', open: false })
     expect(handedOver()).toBe(false)
 
-    // A GPS tablet has its own navigation. Repeated reports must not undo the user's choice.
+    // Bundled phones share the tablet controls, including on repeated reports.
     webview.send({ type: 'screen', layout: 'adaptive', tablet: true })
     useCabin.getState().setTruckScreen(true)
     webview.send({ type: 'screen', layout: 'adaptive', tablet: true })
-    expect(handedOver()).toBe(true)
+    expect(handedOver()).toBe(false)
     webview.send({ type: 'screen', layout: 'daf-2021' })
     expect(handedOver()).toBe(false)
     useCabin.getState().setTruckScreen(true)

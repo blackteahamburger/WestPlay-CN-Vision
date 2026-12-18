@@ -330,7 +330,11 @@ impl Controller {
     /// yield to a real controller or tablet, even when it draws later.
     fn observe(&mut self, layout: usize, tablet: bool, tablet_first: bool) -> bool {
         if tablet {
-            self.tablet.get_or_insert(layout);
+            // A phone and the standalone tablet used to share one texture.
+            // Prefer the fitted page over a fixed one in either draw order.
+            if self.tablet.is_none_or(|old| Receiver::from_index(old).is_none() && Receiver::from_index(layout).is_some()) {
+                self.tablet = Some(layout);
+            }
         } else if portable_layout(layout) {
             self.fallback.get_or_insert(layout);
         } else if !self.managed || Receiver::from_index(layout).is_some() {
@@ -354,17 +358,18 @@ impl Controller {
         .or(self.fallback);
     }
 
-    /// A tablet can mirror the dashboard without taking control. When a
-    /// tablet takes over, leave the factory screen to the game's navigation.
-    fn shows(&self, layout: usize, tablet: bool) -> bool {
-        let Some(owner) = self.owner else { return false };
-        tablet || self.tablet != Some(owner) || Receiver::from_index(layout).is_some_and(|r| r.mirror)
+    /// Original WestPlay has two mutually exclusive groups. Separate
+    /// textures change the glass dimensions, never which group is active.
+    fn shows(&self, tablet: bool) -> bool {
+        self.owner.is_some() && tablet == (self.owner == self.tablet)
     }
 }
 
 fn is_tablet(layout: usize, registry: Option<&Registry>) -> bool {
-    layout == westplay_shared::tablet_layout()
-        || Receiver::from_index(layout).is_some_and(|r| registry.is_some_and(|rules| rules.is_tablet(r)))
+    match Receiver::from_index(layout) {
+        Some(r) => registry.is_some_and(|rules| rules.is_tablet(r)),
+        None => portable_layout(layout),
+    }
 }
 
 // Models can bind a live screen texture in the accessory configurator.
@@ -590,8 +595,8 @@ unsafe fn refresh(context: &ID3D11DeviceContext, texture: ID3D11Texture2D, heigh
         }
         let adaptive = receiver.is_some();
         let supported = adaptive || truck.as_ref().map_or_else(on_supported_truck, |t| screen_supported(layout, t.id.as_str()));
-        // Tablet exclusion rules apply to WestPlay's accessory, not declared mirrors.
-        let here = supported && !(layout == westplay_shared::tablet_layout() && TABLET_BLANK.load(Ordering::Acquire));
+        // The exclusion list belongs to the original tablet group.
+        let here = supported && !(tablet && TABLET_BLANK.load(Ordering::Acquire));
         let tablet_first = bridge.is_some_and(|b| b.host.tablet_first.load(Ordering::Acquire) != 0);
         let mut controller = CONTROLLER.lock().unwrap_or_else(|e| e.into_inner());
         let previous = controller.owner;
@@ -600,7 +605,7 @@ unsafe fn refresh(context: &ID3D11DeviceContext, texture: ID3D11Texture2D, heigh
             publish_owner(bridge, controller.owner);
         }
         let ready = controller.owner.is_some();
-        let visible = here && controller.shows(layout, tablet);
+        let visible = here && controller.shows(tablet);
         let portable_owner = controller.owner.is_some_and(portable_layout);
         drop(controller);
         if westplay_shared::bus_layout(layout) && portable_owner && !TABLET_TOOK_BUS.swap(true, Ordering::AcqRel) {
@@ -1017,12 +1022,12 @@ mod tests {
             assert!(!s.observe(portrait, false, prefer));
             s.select(prefer);
             assert_eq!(s.owner, Some(portrait));
-            assert!(s.shows(portrait, false));
+            assert!(s.shows(false));
             for _ in 0..1000 {
                 assert!(s.observe(main, false, prefer));
                 for mirror in [portrait, landscape] {
                     assert!(!s.observe(mirror, false, prefer));
-                    assert!(s.shows(mirror, false));
+                    assert!(s.shows(false));
                 }
                 s.select(prefer);
                 assert_eq!(s.owner, Some(main));
@@ -1093,24 +1098,29 @@ mod tests {
     }
 
     #[test]
-    fn tablets_follow_the_dashboard_and_only_take_over_when_preferred() {
+    fn original_screen_groups_are_exclusive_in_either_order_and_change_live() {
+        let fixed = westplay_shared::tablet_layout();
         let phone = index(9, 16, true);
+        let secondary = index(19, 8, true);
         for (managed, main) in [(false, 0), (true, index(3, 2, false))] {
-            for tablet in [westplay_shared::tablet_layout(), index(4, 3, true)] {
-                for first in [false, true] {
-                    let mut s = Controller { managed, ..Default::default() };
-                    assert!(!s.shows(phone, false));
-                    // Start with the non-preferred display, then switch live
-                    // without needing another draw of the preferred display.
-                    s.observe(if first { main } else { tablet }, !first, first);
-                    s.observe(if first { tablet } else { main }, first, first);
-                    for prefer in [first, !first, first] {
-                        s.select(prefer);
-                        assert_eq!(s.shows(main, false), !prefer);
-                        assert!(s.shows(tablet, true));
-                        assert!(s.shows(phone, false));
-                        assert!(!s.observe(phone, false, prefer));
-                        assert_eq!(s.owner, Some(if prefer { tablet } else { main }));
+            for mut order in [[main, fixed, phone], [fixed, main, phone], [fixed, phone, main]] {
+                for reversed in [false, true] {
+                    if reversed {
+                        order.reverse();
+                    }
+                    for first in [false, true] {
+                        let mut s = Controller { managed, ..Default::default() };
+                        assert!(!s.shows(false) && !s.shows(true));
+                        for layout in order {
+                            s.observe(layout, layout != main, first);
+                        }
+                        for prefer in [first, !first, first] {
+                            s.select(prefer);
+                            assert!(!s.observe(secondary, false, prefer));
+                            assert_eq!(s.shows(false), !prefer);
+                            assert_eq!(s.shows(true), prefer);
+                            assert_eq!(s.owner, Some(if prefer { phone } else { main }));
+                        }
                     }
                 }
             }
@@ -1118,29 +1128,28 @@ mod tests {
     }
 
     #[test]
-    fn the_tablet_keeps_showing_the_page_across_dashboard_connection_and_removal() {
-        let tablet = westplay_shared::tablet_layout();
-        for (managed, main) in [(false, 0), (true, index(3, 2, false))] {
-            let mut s = Controller { managed, ..Default::default() };
-            assert!(!s.observe(tablet, true, false));
-            s.select(false); // Finished the first draw pass without a vehicle screen.
-            assert!(s.shows(tablet, true));
-            assert!(s.observe(main, false, false));
-            assert_eq!(s.owner, Some(main));
-            assert!(s.shows(tablet, true));
-            assert!(s.shows(main, false));
-            s.forget(main);
-            s.select(false);
-            assert!(s.shows(tablet, true));
-            s.forget(tablet);
-            s.select(false);
-            assert!(!s.shows(tablet, true));
-            assert!(!s.shows(main, false));
+    fn the_tablet_yields_to_the_dashboard_and_returns_when_it_is_removed() {
+        for tablet in [westplay_shared::tablet_layout(), index(9, 16, true)] {
+            for (managed, main) in [(false, 0), (true, index(3, 2, false))] {
+                let mut s = Controller { managed, ..Default::default() };
+                assert!(!s.observe(tablet, true, false));
+                s.select(false);
+                assert!(s.shows(true));
+                assert!(s.observe(main, false, false));
+                assert!(!s.shows(true));
+                assert!(s.shows(false));
+                s.forget(main);
+                s.select(false);
+                assert!(s.shows(true));
+                s.forget(tablet);
+                s.select(false);
+                assert!(!s.shows(true) && !s.shows(false));
+            }
         }
     }
 
     #[test]
-    fn stock_phone_is_only_a_last_resort() {
+    fn an_unbundled_mirror_is_only_a_last_resort() {
         let tablet = westplay_shared::tablet_layout();
         for first in [false, true] {
             let phone = index(9, 16, true);

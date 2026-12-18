@@ -189,11 +189,14 @@ describe('receiver declarations', () => {
     }
   })
 
-  it('uses the navigation layer of the tablet itself regardless of the vehicle profile', () => {
+  it('keeps the original tablet controls on fitted phone and tablet layouts', () => {
     for (const profiles of [{}, gpsReceivers]) {
       const state = { truck: car, gpsReceivers: profiles, tabletController: true }
       expect(canHandOver({ ...state, screenLayout: 'tablet' })).toBe(false)
-      expect(canHandOver({ ...state, screenLayout: 'adaptive' })).toBe(true)
+      const fitted = { ...state, screenLayout: 'adaptive' } as const
+      expect(canHandOver(fitted)).toBe(false)
+      expect(showBrand(fitted)).toBe(false)
+      expect(receiverLogo(fitted)).toBeUndefined()
     }
     expect(canHandOver({ truck: car, gpsReceivers, screenLayout: 'tablet', tabletController: false })).toBe(false)
   })

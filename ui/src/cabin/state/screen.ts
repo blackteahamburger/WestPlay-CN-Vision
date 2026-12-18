@@ -51,21 +51,21 @@ export function declaredReceiver({ truck, gpsReceivers }: Display): GpsReceiver 
 }
 
 export function canHandOver(state: Display): boolean {
-  // The standalone tablet has no map underneath. Bundled GPS tablets have their own.
-  if (state.screenLayout === 'tablet') return false
-  if (state.tabletController) return true
+  // The original tablet page has no vehicle navigation handover.
+  if (state.screenLayout === 'tablet' || state.tabletController) return false
   if (state.screenLayout === 'adaptive') return declaredReceiver(state)?.navigation === true
   return true
 }
 
 export function showBrand(state: Display): boolean {
+  if (state.tabletController) return false
   if (state.screenLayout !== 'adaptive') return state.screenLayout !== 'tablet'
   const receiver = declaredReceiver(state)
   return !!receiver && receiver.splash !== 'skip'
 }
 
 export function receiverLogo(state: Display): string | undefined {
-  if (state.screenLayout !== 'adaptive') return undefined
+  if (state.screenLayout !== 'adaptive' || state.tabletController) return undefined
   const receiver = declaredReceiver(state)
   return receiver?.splash === 'custom' ? receiver.logo : undefined
 }

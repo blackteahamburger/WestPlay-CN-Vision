@@ -707,13 +707,9 @@ fn scan_addons(kind: Kind, mut files: Option<&mut Vec<(String, Vec<u8>)>>) -> Ve
         if ui_script(path)
             && let Some((fitted, (w, h))) = fit_portable_script(&bytes)
         {
-            let tablet = matches!(
-                path,
-                "ui/dashboard/gps_ipad.sii" | "ui/dashboard/gps_ipad_pro.sii" | "ui/dashboard/gps_tab_sams.sii"
-            );
-            // One material per address. If a future phone and tablet share one,
-            // the plugin cannot tell them apart, so never promote the phone.
-            sizes.entry([w, h]).and_modify(|only_tablets| *only_tablets &= tablet).or_insert(tablet);
+            // fit_portable_script only splits overlays that originally
+            // drew screen_tablet.mat. Keep them in the same priority group.
+            sizes.insert([w, h], true);
             bytes = fitted;
         }
         if let Some(files) = files.as_mut() {
@@ -2506,24 +2502,16 @@ ui::text : _nameless.westplay.tablet {
     }
 
     #[test]
-    fn tablet_priority_only_includes_the_bundled_tablets() {
+    fn tablet_priority_covers_every_original_tablet_overlay() {
         let files = bundled_files(Kind::Ets2);
         let receivers = bundled_receivers(Kind::Ets2);
-        assert_eq!(receivers.iter().filter(|(_, tablet)| *tablet).count(), 3);
-        for (name, tablet) in [
-            ("ipad", true),
-            ("ipad_pro", true),
-            ("tab_sams", true),
-            ("h_apple", false),
-            ("v_apple", false),
-            ("h_sams", false),
-            ("v_sams", false),
-        ] {
+        assert_eq!(receivers.len(), 7);
+        for name in ["ipad", "ipad_pro", "tab_sams", "h_apple", "v_apple", "h_sams", "v_sams"] {
             let path = format!("ui/dashboard/gps_{name}.sii");
             let bytes = &files.iter().find(|(p, _)| *p == path).unwrap().1;
             let script = std::str::from_utf8(bytes).unwrap();
             let registered = receivers.iter().find(|([w, h], _)| script.contains(&format!("/flex_{w}_{h}.mat")));
-            assert_eq!(registered.map(|(_, enabled)| *enabled), Some(tablet), "{path}");
+            assert_eq!(registered.map(|(_, enabled)| *enabled), Some(true), "{path}");
         }
         assert!(bundled_receivers(Kind::Ats).iter().all(|(_, tablet)| !tablet));
     }

@@ -2,16 +2,16 @@
 
 **Prefer tablet** selects where WestPlay appears. This works with both stock screens and vehicle packages.
 
-| Both displays available | Vehicle display | Standalone WestPlay tablet |
-| --- | --- | --- |
-| Off | WestPlay | Blank |
-| On | Original vehicle display | WestPlay |
+| Prefer tablet | Vehicle display and its registered mirrors | WestPlay Tablet | Bundled GPS phones and tablets |
+| --- | --- | --- | --- |
+| Off | WestPlay, or the original display after handover | Blank | Accessory navigation |
+| On | Original vehicle display | WestPlay | WestPlay |
 
-If only one supported display is fitted, it shows WestPlay with either setting. Looking away does not transfer control. A bundled GPS tablet follows the same priority and reveals its own map when idle. A vehicle screen can show its original navigation only if its underlying map is present.
+The table assumes both groups are fitted and supported. If only one group is available, it shows WestPlay with either setting. Looking away does not transfer control. A display can show its original navigation only when the underlying map is present.
 
-Other registered mirrors, such as phones and rear screens, follow the selected display. The game scales the entire frame to each mirror, including video, W, the pointer and any OEM margins. Different aspect ratios can stretch the picture. The instrument cluster remains separate.
+The bundled GPS accessories use the original tablet priority group. Their fitted page keeps the phone's proportions and high-resolution textures. With several devices in the same group, the game scales a single page, including video, buttons and pointer. A fitted GPS page takes priority over the fixed tablet page. Different aspect ratios can stretch the picture. The instrument cluster remains separate.
 
-On screens with navigation, the vehicle button reveals the underlying map and W returns to WestPlay. The standalone WestPlay tablet has no map or navigation button. Switching between vehicle and tablet opens WestPlay on the selected screen. The cursor is visible only while interaction is active.
+On a vehicle display with navigation, the vehicle button reveals the underlying map and W returns to WestPlay. The tablet group has no vehicle button. Switching groups opens WestPlay on the selected display. The cursor is visible only while interaction is active.
 
 The application and game plugin must both use bridge version 36.
 
@@ -93,4 +93,4 @@ The optional models object limits a shared script to the listed vehicles. Each e
 
 ### Existing bundled overrides
 
-Some 3.1.0 scripts in the bundled patches replace a base script at the same path. ETS2's generic GPS override uses a dedicated `gps-compat` material (slot 21) with the previous tablet geometry and no map layer. It counts as a vehicle display for tablet priority. Slot 20 remains retired. The two ATS Ford scripts use their own catalog materials and crop the texture padding. Installer tests track these three bindings.
+Some 3.1.0 scripts in the bundled patches replace a base script at the same path. ETS2's generic GPS override uses a dedicated `gps-compat` material (slot 21) with the previous tablet geometry and no map layer. It belongs to the original tablet group. Slot 20 remains retired. The two ATS Ford scripts use their own catalog materials and crop the texture padding. Installer tests track these three bindings.

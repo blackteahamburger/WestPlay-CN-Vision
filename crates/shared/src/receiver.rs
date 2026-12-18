@@ -55,7 +55,7 @@ impl Registry {
         self.allowed[(code / u64::BITS) as usize] & (1 << (code % u64::BITS)) != 0
     }
 
-    /// A mirror is eligible for tablet priority only if the accessory is a tablet.
+    /// The original tablet group includes GPS phones that used the tablet material.
     pub fn register_tablet(&mut self, address: [u32; 2]) {
         if let Some(index) = Receiver::identify(address[0], address[1]) {
             self.register(address);

@@ -1148,13 +1148,13 @@ mod tests {
     }
 
     #[test]
-    fn the_bundled_gps_keeps_the_tablets_page_but_has_its_own_vehicle_screen() {
+    fn the_bundled_gps_keeps_the_tablets_page_and_priority_group() {
         let gps = screen_layout_for_texture(SCREEN_WIDTH, 741).unwrap();
         assert_eq!(layout_id(gps), Some("gps-compat"));
         assert_eq!(screen_code(gps), 22);
         assert_eq!(screen_index(22), Some(gps));
         assert_eq!(screen_index(21), None);
-        assert!(!portable_layout(gps));
+        assert!(portable_layout(gps));
         assert!(!cluster_layout(gps));
         for id in ["vehicle.scania.s_2016", "vehicle.mercedes.actros2014", "vehicle.example.car"] {
             assert!(screen_supported(gps, id));

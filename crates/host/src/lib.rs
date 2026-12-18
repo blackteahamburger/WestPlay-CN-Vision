@@ -3268,7 +3268,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             // A fitted tablet remains valid when it is the only available screen.
             let id = truck.id.as_str();
             if current_profile && receivers.contains_key(id.strip_prefix("vehicle.").unwrap_or(id))
-                && !matches!(layout_name(layout), Some("adaptive" | "tablet"))
+                && !matches!(layout_name(layout), Some("adaptive" | "tablet" | "gps-compat"))
             {
                 layout = 0;
             }
@@ -4082,9 +4082,6 @@ fn screen_message(layout: u32, bundled: &[([u32; 2], bool)]) -> String {
         if bundled.contains(&(address, true)) {
             message["tablet"] = true.into();
         }
-    } else if layout_name(layout) == Some("gps-compat") {
-        // It only borrows the tablet's proportions. There is no OEM navigation underneath.
-        message["tablet"] = false.into();
     }
     message.to_string()
 }
@@ -5210,6 +5207,7 @@ mod tests {
     fn screen_message_names_the_layout() {
         assert_eq!(screen_message(0, &[]), r#"{"layout":null,"type":"screen"}"#);
         assert_eq!(screen_message(1, &[]), r#"{"layout":"generic","type":"screen"}"#);
+        assert_eq!(screen_message(22, &[]), r#"{"layout":"tablet","type":"screen"}"#);
         assert_eq!(screen_message(999, &[]), r#"{"layout":null,"type":"screen"}"#);
         for mirror in [false, true] {
             let (w, h) = westplay_shared::receiver::Receiver::new(1, 2, mirror).unwrap().texture();
