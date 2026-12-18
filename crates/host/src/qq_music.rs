@@ -458,15 +458,12 @@ pub enum Report {
 
 pub struct QqMusic {
     view: OffscreenWebView,
-    pending: RefCell<Vec<Report>>,
     /// Whether its page last said the account is signed in (`None`: it hasn't said yet this
     /// run). The reports below are taken each pass, so the answer is kept here as well, for the
     /// companion's accounts page to ask (`signed_in`).
     signed_in: Cell<Option<bool>>,
     /// The app's questions not answered yet: asked again as the page is ready anew.
     unanswered: RefCell<Unanswered>,
-    /// Persisted session cookie waiting for the hidden page to finish loading, then handed to it.
-    restore_cookie: RefCell<Option<String>>,
     /// Where the page's profile lives (the session's file is there too).
     user_data: PathBuf,
     /// The volume last written (a fade sends many, and the page reports one every tick: only a new
@@ -535,17 +532,11 @@ impl QqMusic {
         view.navigate("https://y.qq.com/robots.txt")?;
         Ok(Self {
             view,
-            pending: RefCell::new(Vec::new()),
             signed_in: Cell::new(None),
             unanswered: RefCell::default(),
             user_data: user_data.to_owned(),
             last_volume: RefCell::new(read_volume(user_data)),
             told: RefCell::default(),
-            // The session the sign-in window gave last run, kept in a file beside the page's own
-            // profile: the hidden page's document has no origin (`NavigateToString`), so its own
-            // localStorage refuses every write, and the credential would be lost at every start
-            // (owner 2026-11-16: signed in again each time).
-            restore_cookie: RefCell::new(read_session(user_data)),
         })
     }
 
@@ -626,11 +617,11 @@ impl QqMusic {
     /// Hand the sign-in window's captured cookie string to the hidden page, and put it in the page's
     /// own cookie jar.
     pub fn apply_cookies(&self, cookies: &str) -> windows::core::Result<()> {
-        // Kept for the next start (the page's own localStorage can't: its document has no origin).
-        // The pending copy is cleared by whoever took it (`take_reports`'s Ready branch, which is
-        // holding the borrow): clearing it here again would be a second mutable borrow of the same
-        // `RefCell`, which panics (the start that crashed as soon as a session was kept).
-        write_session(&self.user_data, cookies);
+        Self::remember_session(&self.user_data, cookies);
+        self.send_cookies(cookies)
+    }
+
+    fn send_cookies(&self, cookies: &str) -> windows::core::Result<()> {
         // The cookies go into this page's own jar too, not only to the page as a string: it asks the
         // site's API with `credentials: 'include'`, and only a cookie the browser holds is one the
         // request actually carries (a script can't set the `Cookie` header). The page's copy is what
@@ -734,7 +725,7 @@ impl QqMusic {
     /// next start (owner 2026-11-19: signed out in the companion, still signed in in the cab).
     pub fn sign_out(&self) -> windows::core::Result<()> {
         let _ = std::fs::remove_file(self.user_data.join(SESSION_FILE));
-        *self.restore_cookie.borrow_mut() = None;
+        self.signed_in.set(Some(false));
         let message = serde_json::json!({ "action": "credential", "cookies": "" }).to_string();
         self.post_script(&message)?;
         // Its profile's own cookies go with it, now, while its page is the one holding them: clearing
@@ -811,12 +802,6 @@ impl QqMusic {
         read_session(user_data).is_some()
     }
 
-    /// Stage a persisted cookie to be handed to the hidden page once it reports ready (a message sent
-    /// before the startup script binds its listener would otherwise be dropped).
-    pub fn restore_session(&self, cookies: String) {
-        *self.restore_cookie.borrow_mut() = Some(cookies);
-    }
-
     /// Whether its page says the account is signed in (`None`: it hasn't said yet this run).
     /// The companion's accounts page asks this, rather than remembering last run's answer.
     pub fn signed_in(&self) -> Option<bool> {
@@ -825,32 +810,16 @@ impl QqMusic {
 
     /// What the page said since the last call.
     pub fn take_reports(&self) -> Vec<Report> {
-        let mut reports = std::mem::take(&mut *self.pending.borrow_mut());
-        for report in &reports {
-            if let Report::State(state) = report {
-                self.signed_in.set(Some(state.signed_in));
-            }
-        }
+        let mut reports = Vec::new();
         for message in self.view.take_page_messages() {
             match read_message(&message) {
                 Some(Message::Ready) => {
-                    // Re-inject the persisted session now the listener is bound, and report signed in.
-                    // Taken out first, its borrow ended before anything else is touched: holding it
-                    // through `apply_cookies` would be a second mutable borrow of `restore_cookie`
-                    // (and `pending`'s own would be a third) — which panicked, taking the host with it
-                    // the moment a kept session was restored.
-                    let pending_cookie = self.restore_cookie.borrow_mut().take();
-                    crate::log!(
-                        "[qq music] ready: kept session {}",
-                        pending_cookie.as_deref().map_or("none".to_owned(), |c| format!("{} chars", c.len()))
-                    );
-                    if let Some(cookie) = pending_cookie {
-                        let _ = self.apply_cookies(&cookie);
-                        self.pending.borrow_mut().push(Report::State(State {
-                            signed_in: true,
-                            playing: false,
-                            avatar: None,
-                        }));
+                    // A login or logout may have completed since the WebView was created.
+                    // Read the latest session here. Never write an earlier snapshot back to disk.
+                    if let Some(cookie) = read_session(&self.user_data) {
+                        let _ = self.send_cookies(&cookie);
+                    } else {
+                        let _ = self.post_script(r#"{"action":"checkSession"}"#);
                     }
                     // The volume kept last run, before anything plays: the page starts at full
                     // loudness otherwise (its own storage can't keep it: VOLUME_FILE).
@@ -874,7 +843,10 @@ impl QqMusic {
                     }
                 }
                 Some(Message::Probe(text)) => crate::log!("[qq music] {text}"),
-                Some(Message::State(state)) => reports.push(Report::State(state)),
+                Some(Message::State(state)) => {
+                    self.signed_in.set(Some(state.signed_in));
+                    reports.push(Report::State(state));
+                }
                 Some(Message::Answer(answer)) => {
                     self.unanswered.borrow_mut().answered(answer.answer);
                     reports.push(Report::Answer(answer));
@@ -990,6 +962,17 @@ pub fn playback_message(playback: Option<&Playback>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_ready_sees_the_last_sign_in_or_sign_out_during_startup() {
+        let dir = std::env::temp_dir().join(format!("westplay-qq-ready-{}", std::process::id()));
+        QqMusic::remember_session(&dir, "old-session");
+        QqMusic::remember_session(&dir, "new-session");
+        assert_eq!(read_session(&dir).as_deref(), Some("new-session"));
+        QqMusic::forget_session(&dir).unwrap();
+        assert_eq!(read_session(&dir), None);
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn reads_the_cabin_pages_commands() {

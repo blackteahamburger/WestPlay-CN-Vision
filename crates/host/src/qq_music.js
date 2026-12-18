@@ -216,6 +216,7 @@
   let savedCred = null
   // The raw cookie string captured by the desktop sign-in window (y.qq.com), kept in this page's memory.
   let savedCookie = ''
+  let sessionVersion = 0
 
   // The session credential is persisted to this hidden page's WebView2 profile so a WestPlay restart (or a
   // page reload) keeps the signed-in session without a fresh QR scan. It lives only on this machine's profile.
@@ -1083,6 +1084,7 @@
   let homeCache = null
   const home = async () => {
     if (homeCache) return homeCache
+    const version = sessionVersion
     // The site's own shelves, in its own order — which is what its home page shows: 今日为你打造
     // (每日30首, 百万收藏, 歌手漫游, 新歌推荐 …), 大家都在听, 你的私荐歌单, 热门节目, 为你精选的AI歌单,
     // 排行榜. The account's own lists have their entries in that first shelf's cards; they aren't
@@ -1149,7 +1151,7 @@
       }
       // Kept only for a signed-in account: a page that asked before the credential arrived gets the
       // anonymous list, and keeping it would hide the account's own for the whole run.
-      if (savedCookie || savedCred) homeCache = answer
+      if (version === sessionVersion && (savedCookie || savedCred)) homeCache = answer
       return answer
     }
 
@@ -1286,8 +1288,11 @@
     const seq = statusId.slice('qqqrstatus-'.length)
     const identifier = qrMap.get(seq)
     if (!identifier) throw new Error('qr not found')
+    const version = sessionVersion
     const st = await get(`/login/qrcode/qq/status?identifier=${encodeURIComponent(identifier)}`)
+    if (sessionVersion !== version) throw new Error('login superseded')
     if (st.done && st.credential) {
+      sessionVersion++
       savedCred = st.credential
       saveCredential()
     }
@@ -2227,13 +2232,16 @@
   }
 
   /** The account's `我喜欢`, for the songs it hasn't answered for yet (one request, many mids). */
-  const askFavourite = async (ids) => {    const wanted = ids
+  const askFavourite = async (ids) => {
+    const version = sessionVersion
+    const wanted = ids
       .map((one) => String(one ?? ''))
       .filter((one) => one && !favouriteKnown.has(one) && !favouriteAsking.has(one) && !favouriteRefused.has(one))
     if (!wanted.length) return
     for (const one of wanted) favouriteAsking.add(one)
     try {
       const data = await musicu('music.musicasset.SongFavRead', 'IsSongFanByMid', { v_songMid: wanted })
+      if (version !== sessionVersion) return
       const fan = data?.m_fan ?? {}
       for (const one of wanted) {
         // A mid the answer skips stays unknown rather than becoming a `false` nobody said.
@@ -2242,12 +2250,13 @@
       }
       if (player.track && favouriteKnown.has(String(player.track.id))) tellPlayback()
     } catch (error) {
+      if (version !== sessionVersion) return
       // Asked and unanswered: the star stays as it was (the song plays the same either way).
       post({ qqProbe: "the star's state didn't read: " + (error?.message ?? error) })
       for (const one of wanted) favouriteRefused.add(one)
       if (isNobody(error)) post({ signedIn: false, playing: false, avatar: null })
     } finally {
-      for (const one of wanted) favouriteAsking.delete(one)
+      if (version === sessionVersion) for (const one of wanted) favouriteAsking.delete(one)
     }
   }
 
@@ -2259,13 +2268,14 @@
 
   /** Whether the site itself agrees this page holds a login (the string alone can be half of one). */
   const verifySignedIn = async () => {
+    const version = sessionVersion
     if (savedCred == null && savedCookie === '') return
     const mid = String(player.track?.id ?? '')
     if (!mid) return
     try {
       await musicu('music.musicasset.SongFavRead', 'IsSongFanByMid', { v_songMid: [mid] })
     } catch (error) {
-      if (isNobody(error)) {
+      if (version === sessionVersion && isNobody(error)) {
         post({ qqProbe: 'the site reads this page as signed out: ' + (error?.message ?? error) })
         post({ signedIn: false, playing: false, avatar: null })
       }
@@ -2431,15 +2441,24 @@
    * the same way, for the same reason (`bilibili.rs`'s `pass_script`).
    */
   const run = (data) => {
+    if (data?.action === 'checkSession') {
+      // The desktop has no saved session. Its earlier copy in a closed WebView may
+      // predate a logout. Only a separate QR login can still belong to this page.
+      if (savedCookie) return run({ action: 'credential', cookies: '' })
+      post({ signedIn: savedCred != null, playing: false, avatar: null })
+      verifySignedIn()
+      return
+    }
     if (data?.action === 'credential') {
+      sessionVersion++
       const cookies = typeof data.cookies === 'string' ? data.cookies : ''
+      // A previous QR login must not override the desktop account after a switch or logout.
+      if (!cookies || savedCookie !== cookies) savedCred = null
       savedCookie = cookies
-      // 退出登录（宿主发来的 cookies 是空的）：扫码留下的那份凭据也一起丢掉。不然它被写回 localStorage，
-      // 下一页又读回来，报告“已登录”——账号就这么回来了（2026-11-28：点退出登录，账号没退）。
-      if (!cookies) savedCred = null
       homeCache = null
       // 换了账号（或退了）：手上那一份得重新读，不然上一号的心还是亮的。
       favouriteKnown.clear()
+      favouriteAsking.clear()
       favouriteRefused.clear()
       saveCredential()
       post({ signedIn: savedCred != null || savedCookie !== '', playing: false, avatar: null })
@@ -2468,10 +2487,7 @@
 
   window.chrome?.webview?.addEventListener('message', ({ data }) => run(data))
 
-  // The page is ready: report the real login state. A restored cookie/credential from the persisted profile
-  // means the session survived the restart, so report signed in; otherwise nothing plays yet.
-    post({ ready: true })
-  post({ signedIn: savedCred != null || savedCookie !== '', playing: false, avatar: null })
-  // 启动时把“已登录”按站点自己的说法核一遍：kept session 可能是半份（少了 uin）。
-  verifySignedIn()
+  // The host replies with the latest credential or asks for the page's own session.
+  // Reporting an initial signed-out state first would clear a restored queue.
+  post({ ready: true })
 })()
