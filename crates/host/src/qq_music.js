@@ -1238,7 +1238,7 @@
       top: [],
       // The search endpoint names its own groups' entries `list` (`song.list`, `singer.list`…),
       // where the middle layer called them `items`.
-      songs: (found.song?.list ?? found.song?.items ?? []).map(track),
+      songs: songsNamed(found.song?.list ?? found.song?.items ?? []).map(track),
       artists: (found.singer?.list ?? found.singer?.items ?? []).map(artistItem),
       albums: (found.album?.list ?? found.album?.items ?? []).map(albumItem),
       playlists: (found.songlist?.list ?? found.songlist?.items ?? []).map(playlistItem),
@@ -2264,16 +2264,15 @@
   // it had to write. A kept cookie string can be half a login (no `uin`: the site's pages read as
   // anonymous, and the star's own read and write are refused), so these two are worth telling the app
   // about — it asks to sign in again instead of showing a login the site doesn't have.
-  const isNobody = (error) => /site code (1000|500026)/.test(String(error?.message ?? error))
+  const isNobody = (error) => /^site code (1000|500026)$/.test(String(error?.message ?? error))
 
   /** Whether the site itself agrees this page holds a login (the string alone can be half of one). */
   const verifySignedIn = async () => {
     const version = sessionVersion
     if (savedCred == null && savedCookie === '') return
-    const mid = String(player.track?.id ?? '')
-    if (!mid) return
+    // A saved session can expire before the first song is selected.
     try {
-      await musicu('music.musicasset.SongFavRead', 'IsSongFanByMid', { v_songMid: [mid] })
+      await musicu('music.UserInfo.userInfoServer', 'GetLoginUserInfo')
     } catch (error) {
       if (version === sessionVersion && isNobody(error)) {
         post({ qqProbe: 'the site reads this page as signed out: ' + (error?.message ?? error) })
