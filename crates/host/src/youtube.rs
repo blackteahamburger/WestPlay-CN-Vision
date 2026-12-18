@@ -1559,6 +1559,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&user_data);
     }
 
+    // Use a fresh WebView2 profile unless a signed-in one is explicitly supplied for the live tests.
+    // A supplied profile keeps its history. Run the two tests serially and never clean up that profile.
+    fn playback_test_player(stage: &Stage, name: &str) -> (YouTube, Option<std::path::PathBuf>) {
+        let (directory, temporary) = match std::env::var_os("WESTPLAY_YOUTUBE_PROFILE") {
+            Some(path) => {
+                let path = std::path::PathBuf::from(path);
+                assert!(
+                    path.is_absolute() && path.is_dir(),
+                    "WESTPLAY_YOUTUBE_PROFILE must be an existing absolute path"
+                );
+                (path, false)
+            }
+            None => {
+                let path = std::env::temp_dir().join(format!("westplay-youtube-{name}-{}", std::process::id()));
+                std::fs::create_dir(&path).unwrap();
+                (path, true)
+            }
+        };
+        let youtube = YouTube::start(stage, 1280, 720, &directory).unwrap();
+        youtube.view.set_muted(true).unwrap();
+        (youtube, temporary.then_some(directory))
+    }
+
     /// The real thing: the gear's settings on a video with dubbed audio (MrBeast's): its speeds and audio
     /// tracks told, a speed and another track taken, and the speed kept on the next video. Muted. Needs the
     /// network and WebView2: `cargo test -p westplay-host -- --ignored keeps_speed_and_audio_track`.
@@ -1570,10 +1593,8 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // SAFETY: COM on this test's own thread, once, before anything uses it.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-gear-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
-        let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
-        youtube.view.set_muted(true).unwrap();
+        let (youtube, temporary) = playback_test_player(&stage, "gear");
         let mut last: Option<State> = None;
         let mut until = |video: &str, what: &str, seconds: u64, done: &dyn Fn(&State) -> bool| {
             let from = std::time::Instant::now();
@@ -1585,35 +1606,51 @@ mod tests {
                         last = Some(*state);
                     }
                 }
-                if last.as_ref().is_some_and(|s| s.video.as_deref() == Some(video) && done(s)) {
-                    return last.clone().unwrap();
+                if let Some(s) = &last
+                    && s.video.as_deref() == Some(video)
+                    && s.state == 1
+                    && !s.ad
+                    && done(s)
+                {
+                    println!("{what}: {:.1}s at {}x", s.time, s.rate);
+                    return s.clone();
                 }
                 assert!(from.elapsed() < std::time::Duration::from_secs(seconds), "{what}: {last:?}");
             }
         };
         youtube.command(&Command::Load { video: DUBBED.into(), start: Some(30.0) }).unwrap();
-        let state = until(DUBBED, "playing with its tracks", 45, &|s| s.state == 1 && s.audio_tracks.len() > 1);
+        let state =
+            until(DUBBED, "playing with its tracks", 45, &|s| s.audio_tracks.len() > 1 && s.audio_track.is_some());
         println!(
             "rates {:?}, tracks {:?}, playing {:?}",
             state.rates,
             state.audio_tracks.iter().map(|t| &t.name).collect::<Vec<_>>(),
             state.audio_track
         );
-        assert!(state.rates.contains(&1.5) && state.audio_track.is_some());
-        let other = state.audio_tracks.iter().find(|t| Some(&t.id) != state.audio_track.as_ref()).unwrap().clone();
+        assert!(state.rates.contains(&1.5));
+        let initial_rate = state.rate;
+        let initial = state.audio_track.unwrap();
+        let other = state.audio_tracks.iter().find(|t| t.id != initial).unwrap().clone();
         youtube.command(&Command::Rate { rate: 1.5 }).unwrap();
         youtube.command(&Command::AudioTrack { id: other.id.clone() }).unwrap();
-        let state = until(DUBBED, "at 1.5x, in the other track", 20, &|s| {
-            s.rate == 1.5 && s.audio_track.as_deref() == Some(other.id.as_str())
-        });
-        println!("now {} at {}", other.name, state.rate);
+        // The selected track can change while buffering. Wait for the new audio to actually play.
+        let switched = |s: &State| s.rate == 1.5 && s.audio_track.as_deref() == Some(other.id.as_str());
+        let start = until(DUBBED, "at 1.5x, in the other track", 20, &switched);
+        until(DUBBED, "playing the other track", 15, &|s| switched(s) && s.time > start.time + 2.0);
+        youtube.command(&Command::AudioTrack { id: initial.clone() }).unwrap();
+        until(DUBBED, "original track restored", 20, &|s| s.audio_track.as_deref() == Some(initial.as_str()));
         // The next video: still 1.5x.
         youtube.command(&Command::Load { video: NEXT.into(), start: None }).unwrap();
-        until(NEXT, "the next video at 1.5x", 45, &|s| s.state == 1 && s.rate == 1.5);
+        let next = until(NEXT, "the next video at 1.5x", 45, &|s| s.rate == 1.5);
+        until(NEXT, "still at 1.5x", 15, &|s| s.rate == 1.5 && s.time > next.time + 2.0);
+        youtube.command(&Command::Rate { rate: initial_rate }).unwrap();
+        until(NEXT, "speed restored", 10, &|s| s.rate == initial_rate);
         youtube.close(&stage);
         crate::pump_messages();
         std::thread::sleep(std::time::Duration::from_secs(2));
-        let _ = std::fs::remove_dir_all(&user_data);
+        if let Some(directory) = temporary {
+            let _ = std::fs::remove_dir_all(directory);
+        }
     }
 
     /// The real thing: a music video's sound through the Scania S's speakers, heard from the driver's head:
@@ -1628,47 +1665,63 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // SAFETY: COM on this test's own thread, once, before anything uses it.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-speakers-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
-        let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
-        youtube.view.set_muted(true).unwrap();
+        let (youtube, temporary) = playback_test_player(&stage, "speakers");
         // The S's driver, as the game has it.
         let head = Head { x: -0.683, y: 1.41, z: 0.384, heading: 0.0, pitch: 0.0 };
         youtube
             .cab(speakers::in_truck("vehicle.scania.s_2016"), head, false, 0.0, Equalizer::default(), false)
             .unwrap();
-        youtube.command(&Command::Volume { percent: 100 }).unwrap();
-        youtube.command(&Command::Load { video: VIDEO.into(), start: Some(40.0) }).unwrap();
-        // The ears' loudness over `seconds` of playing, averaged (`None`: no speakers' sound told).
-        let listen = |seconds: u64| {
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        // Compare the same passage each time. Discard the seek and the first two seconds as the sound settles.
+        // Each player report samples only a moment of music, so repeat the left/right checks.
+        let mut loaded = false;
+        let mut listen = |passes: usize, percent: u8| {
+            youtube.command(&Command::Volume { percent }).unwrap();
             let mut heard = Vec::new();
             let mut none = 0;
-            while std::time::Instant::now() < until {
-                crate::pump_messages();
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                for report in youtube.take_reports() {
-                    if let Report::State(state) = report
-                        && state.video.as_deref() == Some(VIDEO)
-                        && state.state == 1
-                    {
-                        match state.cab_level {
+            for _ in 0..passes {
+                if loaded {
+                    youtube.command(&Command::Seek { seconds: 39.0 }).unwrap();
+                } else {
+                    youtube.command(&Command::Load { video: VIDEO.into(), start: Some(39.0) }).unwrap();
+                    loaded = true;
+                }
+                let from = std::time::Instant::now();
+                let mut last = 0.0;
+                let mut count = 0;
+                'listen: loop {
+                    assert!(from.elapsed().as_secs() < 45, "no complete playback at {percent}%");
+                    crate::pump_messages();
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    for report in youtube.take_reports() {
+                        let Report::State(s) = report else { continue };
+                        if s.video.as_deref() != Some(VIDEO) || s.state != 1 || s.ad || s.volume != f64::from(percent) {
+                            continue;
+                        }
+                        if s.time >= 49.0 && count > 0 {
+                            break 'listen;
+                        }
+                        if !(41.0..49.0).contains(&s.time) || s.time <= last {
+                            continue;
+                        }
+                        last = s.time;
+                        count += 1;
+                        match s.cab_level {
                             Some(ears) => heard.push(ears),
                             None => none += 1,
                         }
                     }
                 }
+                assert!(count >= 5, "only {count} reports during playback");
             }
+            assert!(heard.is_empty() || none == 0, "speakers changed during playback");
             let average = |at: usize| heard.iter().map(|e| e[at]).sum::<f32>() / heard.len().max(1) as f32;
             let most = heard.iter().map(|e| e[2]).fold(0.0f32, f32::min);
             let ears = (!heard.is_empty()).then(|| [average(0), average(1), average(2)]);
             println!("  ears {ears:?}, the limiter at most {most:.1} dB ({} reports, {none} without)", heard.len());
             ears
         };
-        // Started, then heard from the driver's seat.
-        let started = std::time::Instant::now();
-        while started.elapsed() < std::time::Duration::from_secs(45) && listen(1).is_none() {}
-        let seat = listen(4).expect("the speakers' sound");
+        let seat = listen(1, 100).expect("the speakers' sound");
         assert!(seat[0] > 0.01 && seat[1] > 0.01, "silent: {seat:?}");
         assert!(seat[2] > -1.0, "the limiter at work from the seat: {seat:?}");
         // Leaning far right, by the right door: the right ear hears more; far left, the left one.
@@ -1682,8 +1735,7 @@ mod tests {
                 false,
             )
             .unwrap();
-        listen(1);
-        let right = listen(4).unwrap();
+        let right = listen(2, 100).unwrap();
         assert!(right[1] > right[0] * 1.3, "leaning right: {right:?}");
         youtube
             .cab(
@@ -1695,8 +1747,7 @@ mod tests {
                 false,
             )
             .unwrap();
-        listen(1);
-        let left = listen(4).unwrap();
+        let left = listen(2, 100).unwrap();
         assert!(left[0] > left[1] * 1.3, "leaning left: {left:?}");
         // The camera outside the cab: muffled, quieter; back in, as before.
         youtube
@@ -1709,8 +1760,7 @@ mod tests {
                 false,
             )
             .unwrap();
-        listen(1);
-        let outside = listen(4).unwrap();
+        let outside = listen(1, 100).unwrap();
         assert!(outside[0] + outside[1] < (left[0] + left[1]) * 0.6, "outside: {outside:?} after {left:?}");
         // Further off: quieter still.
         youtube
@@ -1723,8 +1773,7 @@ mod tests {
                 false,
             )
             .unwrap();
-        listen(1);
-        let far = listen(4).unwrap();
+        let far = listen(1, 100).unwrap();
         assert!(far[0] + far[1] < (outside[0] + outside[1]) * 0.5, "20 m out: {far:?} after {outside:?}");
         youtube
             .cab(
@@ -1736,20 +1785,21 @@ mod tests {
                 false,
             )
             .unwrap();
-        listen(1);
         // The player's volume still holds.
-        youtube.command(&Command::Volume { percent: 10 }).unwrap();
-        listen(1);
-        let quiet = listen(4).unwrap();
+        let quiet = listen(1, 10).unwrap();
         assert!(quiet[0] + quiet[1] < (left[0] + left[1]) * 0.4, "at 10 %: {quiet:?} after {left:?}");
-        // A truck whose speakers aren't known: the sound as it is (no speakers' meter).
+        // The MAN TGX 2020 has its own speakers. An unknown truck plays the unprocessed sound instead.
         youtube.cab(speakers::in_truck("vehicle.man.tgx_2020"), head, false, 0.0, Equalizer::default(), false).unwrap();
-        listen(1);
-        assert_eq!(listen(3), None);
+        let man = listen(1, 100).expect("the MAN TGX 2020's speakers");
+        assert!(man[0] > 0.01 && man[1] > 0.01, "silent: {man:?}");
+        youtube.cab(speakers::in_truck("vehicle.unknown"), head, false, 0.0, Equalizer::default(), false).unwrap();
+        assert_eq!(listen(1, 100), None);
         youtube.close(&stage);
         crate::pump_messages();
         std::thread::sleep(std::time::Duration::from_secs(2));
-        let _ = std::fs::remove_dir_all(&user_data);
+        if let Some(directory) = temporary {
+            let _ = std::fs::remove_dir_all(directory);
+        }
     }
 
     /// The real thing: YouTube in a hidden WebView plays a music video muted, with no ad, and without the
