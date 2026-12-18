@@ -6,6 +6,9 @@ describe('the apps this release has', () => {
     expect(RELEASED_APP_IDS).toEqual([
       'maps',
       'music',
+      'netease',
+      'bilibili',
+      'qqMusic',
       'spotify',
       'youtube',
       'youtubeMusic',

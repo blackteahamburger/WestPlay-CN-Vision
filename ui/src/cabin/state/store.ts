@@ -47,7 +47,7 @@ import {
   receiveWebAppTyping,
   receiveWebAppVolume,
 } from '../apps/web/webapp'
-import { receiveAnswer, receiveState, useYouTube } from '../apps/youtube/youtube'
+import { receiveAnswer, receiveState, videoStore } from '../apps/youtube/youtube'
 import { receiveCab } from '../apps/netease/spatial'
 import { receiveCab as receiveCabSound } from '../apps/cabSound'
 import { receiveFolder, receivePlayback as receivePlayerPlayback } from '../apps/player/player'
@@ -1009,7 +1009,7 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         }
         break
       case 'youtubeAccount':
-        useYouTube.setState({
+        videoStore(message.site ?? 'youtube').setState({
           account: {
             signedIn: message.signedIn,
             avatar: message.avatar,
@@ -1019,7 +1019,7 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         })
         break
       case 'youtubeSignIn':
-        useYouTube.setState({ signingIn: message.open })
+        videoStore(message.site ?? 'youtube').setState({ signingIn: message.open })
         break
       case 'map':
         receiveMapFolder(message.folder, message.built)

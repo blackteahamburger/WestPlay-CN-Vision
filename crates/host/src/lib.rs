@@ -1797,6 +1797,9 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     if let Some(message) = &webapp_message {
                         let _ = webview.post_json(message);
                     }
+                    if youtube_window_open {
+                        let _ = webview.post_json(&youtube::sign_in_message(true));
+                    }
                     if bilibili_window_open {
                         let _ = webview.post_json(&bilibili::sign_in_message(true));
                     }
@@ -1907,10 +1910,21 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                             closing.close(&stage);
                         }
                         youtube_message = None;
+                        youtube_account_message = None;
+                        youtube_confirming = false;
+                        if youtube_window_open {
+                            youtube_window_open = false;
+                            let _ = webview.post_json(&youtube::sign_in_message(false));
+                        }
                         let _ = webview.post_json(&youtube::state_message(None));
                     } else if youtube.is_none() && matches!(command, youtube::Command::Hide) {
                         // Nothing to hide: YouTube isn't running (a page reloading says it anyway).
                     } else if let Some(player) = start_youtube(&mut youtube, &stage, &config) {
+                        if matches!(command, youtube::Command::Show { .. })
+                            && let Some(other) = &bilibili
+                        {
+                            let _ = other.command(&bilibili::Command::Hide);
+                        }
                         let _ = player.command(&command);
                         // YouTube Music shares the sign-in: its page again, signed out.
                         if command == youtube::Command::SignOut
@@ -1936,13 +1950,9 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     } else if bilibili.is_none() && matches!(command, bilibili::Command::Hide) {
                         // Nothing to hide: Bilibili isn't running (a page reloading says it anyway).
                     } else {
-                        // One picture at a time: Bilibili's own takes the place YouTube's had (its
-                        // site unreachable here, YouTube's error page would show through the cabin
-                        // page's picture).
-                        if matches!(
-                            command,
-                            bilibili::Command::Show { .. } | bilibili::Command::Load { .. }
-                        ) && let Some(other) = &youtube
+                        // Only showing a picture displaces the other one. A background skip just loads a video.
+                        if matches!(command, bilibili::Command::Show { .. })
+                            && let Some(other) = &youtube
                         {
                             let _ = other.command(&youtube::Command::Hide);
                         }
@@ -2383,6 +2393,12 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     failed.close(&stage);
                 }
                 youtube_message = None;
+                youtube_account_message = None;
+                youtube_confirming = false;
+                if youtube_window_open {
+                    youtube_window_open = false;
+                    let _ = webview.post_json(&youtube::sign_in_message(false));
+                }
                 let _ = webview.post_json(&youtube::state_message(None));
             } else {
                 // Every answer, and how the player plays now.
@@ -2407,8 +2423,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                         youtube::Report::SignInWindow(open) => {
                             let _ = webview.post_json(&youtube::sign_in_message(open));
                             youtube_window_open = open;
-                            status.youtube_signing_in = youtube_window_open || youtube_confirming;
-                            (config.on_status)(&status);
                         }
                         youtube::Report::Confirming(confirming) => {
                             // Signed in in YouTube's window: YouTube Music (the same sign-in) loads again too.
@@ -2416,8 +2430,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                                 let _ = music.reload();
                             }
                             youtube_confirming = confirming;
-                            status.youtube_signing_in = youtube_window_open || youtube_confirming;
-                            (config.on_status)(&status);
                         }
                         youtube::Report::State(latest) => {
                             let heard = youtube_heard(&latest);
@@ -2624,6 +2636,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 spotify_playback = None;
                 status.spotify_signed_in = None;
                 status.spotify_signing_in = false;
+                spotify_signing_in = false;
                 spotify_confirming = false;
                 (config.on_status)(&status);
                 let _ = webview.post_json(&spotify::state_message(None, false));
@@ -2966,6 +2979,14 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     let _ = webview.post_json(&message);
                 }
             }
+        }
+
+        // Both YouTube players share the same account in the companion. Closing either
+        // WebView must also release its pending sign-in, even if no final report arrived.
+        let signing_in = youtube_window_open || youtube_confirming || youtube_music_window_open || youtube_music_confirming;
+        if status.youtube_signing_in != signing_in {
+            status.youtube_signing_in = signing_in;
+            (config.on_status)(&status);
         }
 
         // What the player typed on their own keyboard, and whether it types (the plugin decides: the truck

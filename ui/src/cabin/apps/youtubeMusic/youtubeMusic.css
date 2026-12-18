@@ -231,6 +231,11 @@
   z-index: 1;
 }
 
+/* The account menu extends over the scrollable page. */
+.shell .ytm-top-bar {
+  z-index: 2;
+}
+
 /* --- The pages ----------------------------------------------------------------------------------------------- */
 
 .shell .ytm-body {

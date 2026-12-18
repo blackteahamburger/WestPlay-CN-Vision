@@ -1,4 +1,4 @@
-import { create } from 'zustand'
+import { create, useStore } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import {
   isInHost,
@@ -22,18 +22,9 @@ import { previewAnswer } from './preview'
  * in).
  */
 interface YouTubeStore {
-  /** How the video player plays (the host says); `null`: it isn't running. This is the *current*
-   * site's (`setSite`), which is what the app's own pages draw. And when it said so
-   * (`performance.now()`), for the time to run on from there. */
+  /** This player's latest report and the time it arrived (performance.now()). */
   state: YouTubeState | null
   stateAt: number
-  /**
-   * The state of **each** site, kept apart: YouTube's and Bilibili's are two players, and one
-   * stopping says nothing about the other. The Dashboard's Now Playing needs both — with a single
-   * `state`, whichever site spoke last owned it, and a video that Bilibili was playing read as
-   * stopped the moment YouTube's page said anything (`owner 2026-11-25`).
-   */
-  states: Record<'youtube' | 'bilibili', { state: YouTubeState | null; at: number }>
   /** The video opened last (shown before YouTube's player has it, and after). */
   current: YouTubeVideo | null
   /**
@@ -43,10 +34,6 @@ interface YouTubeStore {
    * about `ep830494`, took them for different videos and left the screen black).
    */
   playingAs: string | null
-  /** Which site `current` is from: YouTube's, or Bilibili's over the same shell (`setSite`). What draws a
-   * video outside the app (the Dashboard's Now Playing) tells them apart by it: Bilibili's gets its cover and
-   * title on a card, YouTube's is cut open for its picture. */
-  videoSite: 'youtube' | 'bilibili'
   /** The player is open, full screen. */
   open: boolean
   /** The player was left open (the player went elsewhere, it didn't close it): YouTube opens on it again. */
@@ -136,18 +123,13 @@ export const QUALITIES = [
 const SEARCHES_KEPT = 8
 const WATCHED_KEPT = 24
 
-export const useYouTube = create<YouTubeStore>()(
+const createVideoStore = (name: string) => create<YouTubeStore>()(
   persist(
     (): YouTubeStore => ({
       state: null,
       stateAt: 0,
-      states: {
-        youtube: { state: null, at: 0 },
-        bilibili: { state: null, at: 0 },
-      },
       current: null,
       playingAs: null,
-      videoSite: 'youtube',
       open: false,
       returnToPlayer: false,
       holdSidebar: false,
@@ -172,7 +154,7 @@ export const useYouTube = create<YouTubeStore>()(
       hole: null,
     }),
     {
-      name: 'westplay.youtube',
+      name,
       version: 1,
       storage: createJSONStorage(() => localStorage),
       partialize: (store) => ({
@@ -209,28 +191,37 @@ export const useYouTube = create<YouTubeStore>()(
   ),
 )
 
-/** Which site this one app draws now (YouTube's own, or Bilibili's over the same shell). Bilibili's own page
- * answers YouTube's shapes; `setSite` switches it as the app opens on one or the other. */
-let site: 'youtube' | 'bilibili' = 'youtube'
+export type VideoSite = 'youtube' | 'bilibili'
 
-/** The site this app's commands go to from now on. */
-export function setSite(which: 'youtube' | 'bilibili'): void {
-  site = which
+// The CN release saved Bilibili's history and account under the old YouTube key.
+export const useBilibili = createVideoStore('westplay.youtube')
+export const useYouTube = createVideoStore('westplay.youtube.web')
+export const useVideoSite = create<VideoSite>(() => 'youtube')
+export const currentSite = useVideoSite.getState
+
+export function videoStore(site = currentSite()) {
+  return site === 'bilibili' ? useBilibili : useYouTube
 }
 
-/** The site this app's commands go to now. */
-export function currentSite(): 'youtube' | 'bilibili' {
-  return site
+export function useActiveVideo<T>(select: (store: YouTubeStore) => T): T {
+  return useStore(videoStore(useVideoSite()), select)
+}
+
+export function setSite(which: VideoSite): void {
+  if (which === currentSite()) return
+  if (videoStore().getState().open) leavePlayer()
+  useVideoSite.setState(which, true)
+  lastSeek.at = -Infinity
 }
 
 /** Tells YouTube's player, or YouTube, what to do (or Bilibili's, when that's the site it shows). */
-export function command(command: YouTubeCommand, to: 'youtube' | 'bilibili' = site): void {
-  if (command.action === 'show') shows++
-  postToHost({ type: to, command } as never)
+export function command(command: YouTubeCommand, to = currentSite()): void {
+  if (command.action === 'show') shows[to]++
+  postToHost({ type: to, command })
 }
 
 /** How many times the picture has been placed (`show`), to tell whether it was placed again since. */
-let shows = 0
+const shows = { youtube: 0, bilibili: 0 }
 
 // Questions for YouTube, by id, waiting for their answers.
 let questions = 0
@@ -275,7 +266,7 @@ let views = 0
 
 /** A search's results, over Home (over the results it replaces, if they're what's showing). */
 export function openResults(query: string, filter: SearchFilter = 'all'): void {
-  useYouTube.setState((store) => {
+  videoStore().setState((store) => {
     const top = store.views.at(-1)
     const kept = top?.kind === 'results' ? store.views.slice(0, -1) : store.views
     return { views: [...kept, { kind: 'results', query, filter, id: ++views }] }
@@ -284,48 +275,48 @@ export function openResults(query: string, filter: SearchFilter = 'all'): void {
 
 /** A playlist's page, over what's open. */
 export function openPlaylist(playlist: KnownPlaylist): void {
-  useYouTube.setState((store) => ({ views: [...store.views, { kind: 'playlist', playlist, id: ++views }] }))
+  videoStore().setState((store) => ({ views: [...store.views, { kind: 'playlist', playlist, id: ++views }] }))
 }
 
 /** A channel's page, over what's open. */
 export function openChannel(channel: View & { kind: 'channel' } extends { channel: infer C } ? C : never): void {
-  useYouTube.setState((store) => ({ views: [...store.views, { kind: 'channel', channel, id: ++views }] }))
+  videoStore().setState((store) => ({ views: [...store.views, { kind: 'channel', channel, id: ++views }] }))
 }
 
 /** One row of a series page, all of it (its 查看更多), over what's open. */
 export function openShelf(title: string, row: string, film: boolean): void {
-  useYouTube.setState((store) => ({ views: [...store.views, { kind: 'shelf', title, row, film, id: ++views }] }))
+  videoStore().setState((store) => ({ views: [...store.views, { kind: 'shelf', title, row, film, id: ++views }] }))
 }
 
 /** Bilibili's rail: which of its sections shows (its pages closed, so the section's own list is it). */
 export function setSection(section: 'home' | 'selected' | 'ranking' | 'bangumi' | 'film'): void {
-  useYouTube.setState({ section, views: [], page: null })
+  videoStore().setState({ section, views: [], page: null })
 }
 
 /** Bilibili's own dark page, or the light one (`dark`), for this app alone. */
 export function setDark(dark: boolean): void {
-  useYouTube.setState({ dark })
+  videoStore().setState({ dark })
 }
 
 /** Bilibili's own page beside its rail: the player's own (their videos), their messages, their 动态, or
  * (`null`) the section's list again. */
 export function setPage(page: 'profile' | 'messages' | 'dynamics' | null): void {
-  useYouTube.setState({ page, views: [] })
+  videoStore().setState({ page, views: [] })
 }
 
 /** Back from the page on top. */
 export function goBack(): void {
-  useYouTube.setState((store) => ({ views: store.views.slice(0, -1) }))
+  videoStore().setState((store) => ({ views: store.views.slice(0, -1) }))
 }
 
 /** Back to Home. */
 export function goHome(): void {
-  useYouTube.setState({ views: [] })
+  videoStore().setState({ views: [] })
 }
 
 /** Asks YouTube (through its page in the host); `failed` when it doesn't answer in time. Outside the host
  * (a plain browser), invented videos answer. */
-export function ask(question: Question): Promise<YouTubeAnswer> {
+export function ask(question: Question, to = currentSite()): Promise<YouTubeAnswer> {
   if (!isInHost()) return previewAnswer(question)
   const id = ++questions
   return new Promise((resolve) => {
@@ -337,7 +328,7 @@ export function ask(question: Question): Promise<YouTubeAnswer> {
       clearTimeout(timer)
       resolve(answer)
     })
-    command({ ...question, id })
+    command({ ...question, id }, to)
   })
 }
 
@@ -348,55 +339,45 @@ export function receiveAnswer(id: number, answer: YouTubeAnswer): void {
 }
 
 // The video asked for and not yet reported by YouTube's player (follow.ts).
-let loading: Loading | null = null
+const loading: Record<VideoSite, Loading | null> = { youtube: null, bilibili: null }
 // Whether a report has come since the page loaded (the first one puts YouTube's picture where it belongs).
-let reported = false
+const reported = { youtube: false, bilibili: false }
 
-/** What YouTube's player says. It's in the host, and outlives the page: what plays is what it says plays. */
-/**
- * What a video player said of itself. `from` is which one: YouTube's or Bilibili's (the host marks
- * every report with it, `host.ts`). Each is kept under its own key, and `state` — what the app's
- * own pages draw — is the one from the site being shown (`setSite`).
- */
-export function receiveState(state: YouTubeState | null, from: 'youtube' | 'bilibili' = currentSite()): void {
+/** Update the reporting player even if its sibling is the one on screen. */
+export function receiveState(state: YouTubeState | null, from = currentSite()): void {
   const now = performance.now()
-  // Every site's own, always: the Dashboard reads both, whichever app the player is in.
-  const states = { ...useYouTube.getState().states, [from]: { state, at: now } }
-  const here = from === currentSite()
-  useYouTube.setState(here ? { state, stateAt: now, states } : { states })
+  const store = videoStore(from)
+  store.setState({ state, stateAt: now })
 
-  // The rest is about the page on screen: another site's report says nothing of what it shows.
-  if (!here) return
-
-  const { current: shown, open } = useYouTube.getState()
+  const { current: shown, open } = store.getState()
   // What the page calls the video it plays (`ss…` asked for, `ep…` reported): kept before the follow
   // replaces the ask, so the player's own test of what it shows tells them from another video.
-  const asked = loading
-  const followed = follow(shown?.video ?? null, state?.video ?? null, loading, now)
-  loading = followed.loading
+  const asked = loading[from]
+  const followed = follow(shown?.video ?? null, state?.video ?? null, asked, now)
+  loading[from] = followed.loading
   if (state?.video && shown && sameVideo({ video: shown.video, at: 0, also: asked?.also }, state.video)) {
-    useYouTube.setState({ playingAs: state.video })
+    store.setState({ playingAs: state.video })
   }
   if (followed.shown === 'clear') {
-    useYouTube.setState({ current: null, open: false, upNext: null, queue: null, playingAs: null })
+    store.setState({ current: null, open: false, upNext: null, queue: null, playingAs: null })
   }
-  if (followed.shown === 'restore' && state?.video) restore(state)
+  if (followed.shown === 'restore' && state?.video) restore(state, from)
   // The page (re)loaded with YouTube running: its picture is under the page until something shows it.
-  if (state && !reported && !open) command({ action: 'hide' })
-  reported = state !== null
-  const { current } = useYouTube.getState()
+  if (state && !reported[from] && !open) command({ action: 'hide' }, from)
+  reported[from] = state !== null
+  const { current } = store.getState()
   // How far the video playing is, for Continue watching (a live stream has no "how far").
   if (state && current && state.video === current.video && !state.live && state.duration > 0) {
-    rememberProgress(current, state.time, state.duration)
+    rememberProgress(current, state.time, state.duration, from)
   }
 }
 
 /** The video YouTube's player plays, shown as playing again (the page reloaded): as it was listed, if it was
  * watched here, otherwise from what the player says of it. */
-function restore(state: YouTubeState): void {
+function restore(state: YouTubeState, site: VideoSite): void {
   const video = state.video as string
-  const watched = useYouTube.getState().watched.find((w) => w.video.video === video)?.video
-  useYouTube.setState({
+  const watched = videoStore(site).getState().watched.find((w) => w.video.video === video)?.video
+  videoStore(site).setState({
     current: watched ?? {
       video,
       title: state.title,
@@ -410,30 +391,28 @@ function restore(state: YouTubeState): void {
       age: '',
       live: state.live,
     },
-    // Whose video it is (the Dashboard draws Bilibili's as a card).
-    videoSite: site,
     upNext: null,
   })
-  fetchUpNext(video)
+  fetchUpNext(video, site)
 }
 
 /** Asks for `video`'s Up next, kept if it's still the video playing when it comes. */
-function fetchUpNext(video: string): void {
-  ask({ action: 'related', video }).then((answer) => {
-    if (useYouTube.getState().current?.video !== video) return
-    useYouTube.setState({ upNext: (answer.videos ?? []).filter((v) => v.video !== video) })
+function fetchUpNext(video: string, site: VideoSite): void {
+  ask({ action: 'related', video }, site).then((answer) => {
+    if (videoStore(site).getState().current?.video !== video) return
+    videoStore(site).setState({ upNext: (answer.videos ?? []).filter((v) => v.video !== video) })
   })
 }
 
-let rememberedAt = 0
+const rememberedAt = { youtube: 0, bilibili: 0 }
 /** How often the progress is written down, ms. */
 const REMEMBER_MS = 5000
 
-function rememberProgress(video: YouTubeVideo, time: number, duration: number): void {
+function rememberProgress(video: YouTubeVideo, time: number, duration: number, site: VideoSite): void {
   const now = Date.now()
-  if (now - rememberedAt < REMEMBER_MS) return
-  rememberedAt = now
-  useYouTube.setState((store) => ({
+  if (now - rememberedAt[site] < REMEMBER_MS) return
+  rememberedAt[site] = now
+  videoStore(site).setState((store) => ({
     watched: store.watched.map((w) => (w.video.video === video.video ? { ...w, time, duration } : w)),
   }))
 }
@@ -444,35 +423,34 @@ export function setLanguage(code: string): void {
 }
 
 /** The volume as YouTube's player should have it: none while muted. */
-function heard(): number {
-  const { volume, muted } = useYouTube.getState()
+function heard(to = currentSite()): number {
+  const { volume, muted } = videoStore(to).getState()
   return muted ? 0 : volume
 }
 
 /** Sets the volume for every video (a volume above none unmutes). */
-export function setVolume(percent: number, to: 'youtube' | 'bilibili' = site): void {
+export function setVolume(percent: number, to = currentSite()): void {
   const volume = Math.round(Math.min(100, Math.max(0, percent)))
-  useYouTube.setState({ volume, muted: volume === 0 })
+  videoStore(to).setState({ volume, muted: volume === 0 })
   command({ action: 'volume', percent: volume }, to)
 }
 
 /** Mutes, or brings the volume back. */
 export function toggleMute(): void {
-  const { muted, volume } = useYouTube.getState()
+  const { muted, volume } = videoStore().getState()
   // Unmuting a volume of none brings it back audible.
-  useYouTube.setState({ muted: !muted, volume: muted && volume === 0 ? 50 : volume })
+  videoStore().setState({ muted: !muted, volume: muted && volume === 0 ? 50 : volume })
   command({ action: 'volume', percent: heard() })
 }
 
 /** Plays `video`, full screen unless `fullScreen` is false (from where it was left, if it was watched
  * before); in `queue` (a playlist), or in the one playing if it's one of its videos. */
-export function play(video: YouTubeVideo, fullScreen = true, queue?: Queue): void {
-  const before = useYouTube.getState().watched.find((w) => w.video.video === video.video)
-  useYouTube.setState((store) => ({
+export function play(video: YouTubeVideo, fullScreen = true, queue?: Queue, to = currentSite()): void {
+  const player = videoStore(to)
+  const before = player.getState().watched.find((w) => w.video.video === video.video)
+  player.setState((store) => ({
     current: video,
-    // Whose video it is, taken now and not read off `site` later: the app closing puts `site` back to YouTube's
-    // while this video still plays (the Dashboard's card has to stay Bilibili's).
-    videoSite: site,
+    playingAs: null,
     open: fullScreen || store.open,
     part: 1,
     upNext: null,
@@ -482,26 +460,28 @@ export function play(video: YouTubeVideo, fullScreen = true, queue?: Queue): voi
       ...store.watched.filter((w) => w.video.video !== video.video),
     ].slice(0, WATCHED_KEPT),
   }))
-  loading = { video: video.video, at: performance.now() }
-  // What the page may call it instead (a season's own episode): it reports the node it plays.
-  useYouTube.setState({ playingAs: null })
+  loading[to] = { video: video.video, at: performance.now() }
+  if (to === currentSite()) lastSeek.at = -Infinity
   // The player's own volume, captions and quality first: no video starts at YouTube's.
-  const { captions, quality, rate } = useYouTube.getState()
-  command({ action: 'volume', percent: heard() })
-  command({ action: 'captions', track: captions })
-  command({ action: 'quality', quality })
-  command({ action: 'rate', rate })
+  const { captions, quality, rate } = player.getState()
+  command({ action: 'volume', percent: heard(to) }, to)
+  command({ action: 'captions', track: captions }, to)
+  command({ action: 'quality', quality }, to)
+  command({ action: 'rate', rate }, to)
   // Picked up where it was left, unless it was (nearly) over (a playlist plays each from its start).
-  const resume = !useYouTube.getState().queue && before && before.time > 10 && before.duration - before.time > 30
-  command(resume ? { action: 'load', video: video.video, start: before.time } : { action: 'load', video: video.video })
-  if (useYouTube.getState().queue) extendQueue()
-  else fetchUpNext(video.video)
+  const resume = !player.getState().queue && before && before.time > 10 && before.duration - before.time > 30
+  command(
+    resume ? { action: 'load', video: video.video, start: before.time } : { action: 'load', video: video.video },
+    to,
+  )
+  if (player.getState().queue) extendQueue(to)
+  else fetchUpNext(video.video, to)
 }
 
 /** Plays another part of the video playing (a series' own 选集: `part` numbered from one). The page moves to
  * that part (`?p=`), so the video reported stays the same; `part` is kept for what's asked of it (danmaku). */
 export function playPart(video: YouTubeVideo, part: number): void {
-  useYouTube.setState({ part })
+  videoStore().setState({ part })
   command({ action: 'load', video: video.video, part })
 }
 
@@ -511,7 +491,7 @@ export function playPart(video: YouTubeVideo, part: number): void {
  * marker, and the video shown is the season the app listed (its title, cover and numbers stay the season's).
  */
 export function playEpisode(episode: string, part: number): void {
-  useYouTube.setState((store) => ({
+  videoStore().setState((store) => ({
     part,
     // The one playing, for the list to light (the page reports the same id back once it's there).
     playingAs: episode,
@@ -520,8 +500,8 @@ export function playEpisode(episode: string, part: number): void {
   // Bilibili's episode page answers with its season once it knows which one plays (`ss47836` for
   // `ep830494`, see `bilibili.js` `current()`): told here, so waiting for this episode ends on a report of
   // the season it belongs to rather than on one of another season's.
-  const season = useYouTube.getState().current?.video
-  loading = {
+  const season = videoStore().getState().current?.video
+  loading[currentSite()] = {
     video: episode,
     at: performance.now(),
     also: season && isSeason(season) ? [season] : undefined,
@@ -530,20 +510,20 @@ export function playEpisode(episode: string, part: number): void {
 }
 
 /** The playlist's next videos, asked for as it nears the end of those it has. */
-function extendQueue(): void {
-  const { queue, current } = useYouTube.getState()
+function extendQueue(to: VideoSite): void {
+  const { queue, current } = videoStore(to).getState()
   if (!queue?.more || !current) return
   const at = queue.videos.findIndex((v) => v.video === current.video)
   if (at < queue.videos.length - 3) return
   const asked = queue.more
   // Asked once: the token is the queue's until the answer replaces it.
-  useYouTube.setState({ queue: { ...queue, more: null } })
-  ask({ action: 'playlist', playlist: queue.playlist, more: asked }).then((answer) => {
-    const now = useYouTube.getState().queue
+  videoStore(to).setState({ queue: { ...queue, more: null } })
+  ask({ action: 'playlist', playlist: queue.playlist, more: asked }, to).then((answer) => {
+    const now = videoStore(to).getState().queue
     if (now?.playlist !== queue.playlist) return
     const seen = new Set(now.videos.map((v) => v.video))
     const added = (answer.videos ?? []).filter((v) => !seen.has(v.video))
-    useYouTube.setState({
+    videoStore(to).setState({
       queue: { ...now, videos: [...now.videos, ...added], more: answer.failed ? asked : (answer.more ?? null) },
     })
   })
@@ -557,16 +537,16 @@ export function comingUp(store: Pick<YouTubeStore, 'queue' | 'upNext' | 'current
 }
 
 /** The next video: the playlist's next (none past its end), or Up next's first not just watched. */
-export function nextVideo(): YouTubeVideo | null {
-  const store = useYouTube.getState()
+export function nextVideo(to = currentSite()): YouTubeVideo | null {
+  const store = videoStore(to).getState()
   if (store.queue) return comingUp(store)[0] ?? null
   const recent = new Set(store.watched.slice(0, 5).map((w) => w.video.video))
   return store.upNext?.find((v) => !recent.has(v.video)) ?? store.upNext?.[0] ?? null
 }
 
 /** The video before this one: the playlist's, or the one watched before. */
-export function previousVideo(): YouTubeVideo | null {
-  const { queue, current, watched } = useYouTube.getState()
+export function previousVideo(to = currentSite()): YouTubeVideo | null {
+  const { queue, current, watched } = videoStore(to).getState()
   const at = queue?.videos.findIndex((v) => v.video === current?.video) ?? -1
   if (queue && at > 0) return queue.videos[at - 1]
   return watched[1]?.video ?? null
@@ -574,13 +554,13 @@ export function previousVideo(): YouTubeVideo | null {
 
 /** Captions for every video: this track (on the video playing; its language after), or none. */
 export function setCaptions(track: string | null): void {
-  useYouTube.setState({ captions: track })
+  videoStore().setState({ captions: track })
   command({ action: 'captions', track })
 }
 
 /** The playback speed, for the video playing and the videos after. */
 export function setRate(rate: number): void {
-  useYouTube.setState({ rate })
+  videoStore().setState({ rate })
   command({ action: 'rate', rate })
 }
 
@@ -601,7 +581,7 @@ export function setVoiceBoost(on: boolean): void {
 
 /** The picture's quality for every video (`auto`: YouTube's own choice). */
 export function setQuality(quality: string): void {
-  useYouTube.setState({ quality })
+  videoStore().setState({ quality })
   command({ action: 'quality', quality })
 }
 
@@ -626,33 +606,35 @@ export function followArea(place: () => void, element?: Element): () => void {
 /** Opens the full-screen player again on the video playing; `hold`: the sidebar stays a moment first (YouTube
  * opening onto it). */
 export function reopenPlayer(hold = false): void {
-  if (useYouTube.getState().current) useYouTube.setState({ open: true, returnToPlayer: false, holdSidebar: hold })
+  if (videoStore().getState().current) videoStore().setState({ open: true, returnToPlayer: false, holdSidebar: hold })
 }
 
 /** Leaves the full-screen player for elsewhere (another screen): the video plays on, and YouTube opens on it
  * again. */
 export function leavePlayer(): void {
-  useYouTube.setState({ open: false, returnToPlayer: useYouTube.getState().current !== null, holdSidebar: false })
+  const to = currentSite()
+  const store = videoStore(to)
+  store.setState({ open: false, returnToPlayer: store.getState().current !== null, holdSidebar: false })
   // The picture stays under the page while the screen changes (the Dashboard or Home fading in over it): the
   // player's screen lets it through all over, and without it the game's own screen would show there. Then it
   // goes, unless something has placed it again since (the Dashboard's Now Playing) or the player is back.
-  const placed = shows
+  const placed = shows[to]
   whenTransitionEnds(() => {
-    if (shows === placed && !useYouTube.getState().open) command({ action: 'hide' })
+    if (shows[to] === placed && !store.getState().open) command({ action: 'hide' }, to)
   })
 }
 
 /** Stops the video: paused, and no longer the video playing. */
 export function stopVideo(): void {
-  loading = null
+  loading[currentSite()] = null
   // YouTube closes (it's started again for the next video): nothing plays, after a reload too.
   command({ action: 'close' })
-  useYouTube.setState({ current: null, open: false, returnToPlayer: false, upNext: null, queue: null })
+  videoStore().setState({ current: null, open: false, returnToPlayer: false, upNext: null, queue: null })
 }
 
 /** Closes the full-screen player; the video plays on, heard. */
 export function closePlayer(): void {
-  useYouTube.setState({ open: false, returnToPlayer: false, holdSidebar: false })
+  videoStore().setState({ open: false, returnToPlayer: false, holdSidebar: false })
   command({ action: 'hide' })
 }
 
@@ -660,20 +642,20 @@ export function closePlayer(): void {
 export function signIn(): void {
   command({ action: 'signIn' })
   // Outside WestPlay, the preview's sign-in just succeeds.
-  if (!isInHost()) useYouTube.setState({ account: { signedIn: true, avatar: null } })
+  if (!isInHost()) videoStore().setState({ account: { signedIn: true, avatar: null } })
 }
 
 /** Signs YouTube out (its cookies forgotten). */
 export function signOut(): void {
   command({ action: 'signOut' })
-  useYouTube.setState({ account: { signedIn: false, avatar: null } })
+  videoStore().setState({ account: { signedIn: false, avatar: null } })
 }
 
 /** Remembers a search (the newest first, each once). */
 export function rememberSearch(query: string): void {
   const trimmed = query.trim()
   if (!trimmed) return
-  useYouTube.setState((store) => ({
+  videoStore().setState((store) => ({
     searches: [trimmed, ...store.searches.filter((s) => s.toLocaleLowerCase() !== trimmed.toLocaleLowerCase())].slice(
       0,
       SEARCHES_KEPT,
@@ -682,17 +664,17 @@ export function rememberSearch(query: string): void {
 }
 
 export function clearSearches(): void {
-  useYouTube.setState({ searches: [] })
+  videoStore().setState({ searches: [] })
 }
 
 /** Forgets the videos watched (Continue watching). */
 export function clearWatched(): void {
-  useYouTube.setState({ watched: [] })
+  videoStore().setState({ watched: [] })
 }
 
 /** Where the video playing is now, in seconds: YouTube's last report, run on by the clock while it plays. */
-export function positionNow(): number {
-  const { state, stateAt } = useYouTube.getState()
+export function positionNow(to = currentSite()): number {
+  const { state, stateAt } = videoStore(to).getState()
   if (!state) return 0
   const run = state.state === 1 ? Math.max(0, (performance.now() - stateAt) / 1000) : 0
   return state.time + run
@@ -705,7 +687,7 @@ const SEEK_MEMORY_MS = 1500
 
 /** Moves the video playing `seconds` on (or back), within it. */
 export function seekBy(seconds: number): void {
-  const { state } = useYouTube.getState()
+  const { state } = videoStore().getState()
   if (!state || state.live) return
   const now = performance.now()
   const from = now - lastSeek.at < SEEK_MEMORY_MS ? lastSeek.to : positionNow()
@@ -716,5 +698,5 @@ export function seekBy(seconds: number): void {
 }
 
 export function forgetSearch(query: string): void {
-  useYouTube.setState((store) => ({ searches: store.searches.filter((s) => s !== query) }))
+  videoStore().setState((store) => ({ searches: store.searches.filter((s) => s !== query) }))
 }

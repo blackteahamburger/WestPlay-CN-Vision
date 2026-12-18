@@ -357,9 +357,9 @@ export type HostMessage =
    * and none when there are none to tell. */
   | { type: 'nearby'; server: number | null; local: number | null; players: [number, number, number, number][] }
   /** Whether YouTube is signed in, and the picture to show for the player: nothing else of the account. */
-  | { type: 'youtubeAccount'; signedIn: boolean; avatar: string | null; name?: string; mid?: string | null }
+  | { type: 'youtubeAccount'; site?: 'youtube' | 'bilibili'; signedIn: boolean; avatar: string | null; name?: string; mid?: string | null }
   /** Whether Google's sign-in window is open on the PC's desktop. */
-  | { type: 'youtubeSignIn'; open: boolean }
+  | { type: 'youtubeSignIn'; site?: 'youtube' | 'bilibili'; open: boolean }
   /** The map the cab shows: its folder in WestPlay's maps (served at `https://westplay.maps/`), and when it
    * was built; `null` for none (none built yet). */
   | { type: 'map'; folder: string | null; built: number | null }

@@ -27,9 +27,12 @@ const WALLPAPERS: &str = "wallpapers";
 const ICONS: &str = "icons";
 
 /// An icon's file name (without its extension), and the role the cabin page knows it by.
-pub const ICON_ROLES: [(&str, &str); 13] = [
+pub const ICON_ROLES: [(&str, &str); 16] = [
     ("maps", "maps"),
     ("music", "music"),
+    ("netease", "netease"),
+    ("bilibili", "bilibili"),
+    ("qq-music", "qqMusic"),
     ("spotify", "spotify"),
     ("podcasts", "podcasts"),
     ("messages", "messages"),

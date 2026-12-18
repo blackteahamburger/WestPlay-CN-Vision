@@ -1,7 +1,7 @@
 /**
  * The app's own words, in the service's language: NetEase Cloud Music is a Chinese service, and its app on a
  * phone is in Chinese whatever the phone's language is, so this one is too (the task's own labels: 推荐 / 歌单 /
- * 电台·榜单 / 我的, 搜索). The app's name for a screen reader is the cabin's word for it (`text.apps.spotify`,
+ * 电台·榜单 / 我的, 搜索). The app's name for a screen reader is the cabin's word for it (`text.apps.netease`,
  * which every language file already has as this site's name).
  *
  * A word that is a sentence with a number in it is a function; everything else is a string.

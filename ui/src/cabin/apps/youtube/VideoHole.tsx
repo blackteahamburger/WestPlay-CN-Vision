@@ -57,7 +57,7 @@ export function VideoHole({ className, crop = false }: { className: string; crop
         width: Math.round(box.width * scale),
         height: Math.round(box.height * scale),
         crop,
-      })
+      }, 'youtube')
     }
     let following: (() => void) | null = null
     let settling: ReturnType<typeof setTimeout>[] = []
@@ -77,7 +77,7 @@ export function VideoHole({ className, crop = false }: { className: string; crop
       settling.forEach(clearTimeout)
       settling = []
       useYouTube.setState({ hole: null })
-      command({ action: 'hide' })
+      command({ action: 'hide' }, 'youtube')
     }
     // On a screen still coming in, the picture waits for it to stop (a screen going never shows it).
     const stopped = slot ? new MutationObserver(follow) : null
@@ -118,7 +118,7 @@ export function VideoHole({ className, crop = false }: { className: string; crop
       following()
       useYouTube.setState({ hole: null })
       // Gone (whatever shows it next places it again).
-      command({ action: 'hide' })
+      command({ action: 'hide' }, 'youtube')
     }
   }, [crop, handedOver])
   // The thumbnail, under the picture (cut out with the page while the picture shows).

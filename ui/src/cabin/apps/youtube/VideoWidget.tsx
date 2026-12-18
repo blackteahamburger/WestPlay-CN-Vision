@@ -16,10 +16,8 @@ const CONTROLS_MS = 3000
 export function VideoWidget() {
   const text = useText()
   const current = useYouTube((store) => store.current)
-  const videoSite = useYouTube((store) => store.videoSite)
-  // What the player showing this video said — its own site's state, not whichever spoke last. The page  // may report a season's own episode where the app listed the season (`follow.ts` `sameVideo`).
   const playing = useYouTube((store) => {
-    const state = store.states[store.videoSite].state
+    const state = store.state
     if (!state || !store.current) return false
     return state.state === 1 && sameVideo({ video: store.current.video, at: 0 }, state.video ?? '')
   })
@@ -58,9 +56,9 @@ export function VideoWidget() {
                   aria-label={text.previous}
                   onClick={() => {
                     touch()
-                    const before = previousVideo()
-                    if (positionNow() > 5 || !before) command({ action: 'seek', seconds: 0 }, videoSite)
-                    else play(before, false)
+                    const before = previousVideo('youtube')
+                    if (positionNow('youtube') > 5 || !before) command({ action: 'seek', seconds: 0 }, 'youtube')
+                    else play(before, false, undefined, 'youtube')
                   }}
                 >
                   <PreviousGlyph />
@@ -71,7 +69,7 @@ export function VideoWidget() {
                   aria-label={playing ? text.pause : text.play}
                   onClick={() => {
                     touch()
-                    command({ action: playing ? 'pause' : 'play' }, videoSite)
+                    command({ action: playing ? 'pause' : 'play' }, 'youtube')
                   }}
                 >
                   {playing ? <PauseGlyph /> : <PlayGlyph />}
@@ -82,8 +80,8 @@ export function VideoWidget() {
                   disabled={!hasNext}
                   onClick={() => {
                     touch()
-                    const next = nextVideo()
-                    if (next) play(next, false)
+                    const next = nextVideo('youtube')
+                    if (next) play(next, false, undefined, 'youtube')
                   }}
                 >
                   <NextGlyph />
@@ -94,9 +92,6 @@ export function VideoWidget() {
                 className="yt-widget-full"
                 aria-label={text.youtube.fullScreen}
                 onClick={() => {
-                  // The app playing it — always `youtube`, the slot both sites live in: `BilibiliApp`
-                  // sets the site as it mounts. Nothing to switch here; `returnToPlayer` is what makes
-                  // it open on this video rather than its front page.
                   useYouTube.setState({ returnToPlayer: true })
                   go({ type: 'openApp', app: 'youtube' })
                 }}

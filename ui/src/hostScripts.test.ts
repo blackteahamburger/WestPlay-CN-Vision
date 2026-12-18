@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import appleMusic from '../../crates/host/src/apple_music.js?raw'
 import appleMusicSignIn from '../../crates/host/src/apple_music_sign_in.js?raw'
+import bilibili from '../../crates/host/src/bilibili.js?raw'
 import qqMusic from '../../crates/host/src/qq_music.js?raw'
 import cabSound from '../../crates/host/src/cab_sound.js?raw'
 import radioHls from '../../crates/host/src/radio_hls.js?raw'
@@ -17,6 +18,7 @@ import youtubeMusic from '../../crates/host/src/youtube_music.js?raw'
  */
 const AS_RUN: Record<string, string[]> = {
   YouTube: [cabSound, youtube],
+  Bilibili: [cabSound, bilibili],
   'QQ Music': [cabSound, qqMusic],
   'Apple Music': [cabSound, appleMusic],
   'YouTube Music': [cabSound, youtubeMusic],

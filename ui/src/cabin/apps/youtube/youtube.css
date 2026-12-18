@@ -104,7 +104,10 @@
   overflow: hidden;
 }
 
+/* Keep every filter reachable on narrow screens at the largest text size. */
+.youtube-app:not(.bilibili-app) .yt-chips,
 .yt-chips.wrap {
+  flex: none;
   flex-wrap: wrap;
 }
 

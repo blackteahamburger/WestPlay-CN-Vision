@@ -9,6 +9,9 @@ const FILES = Object.keys(import.meta.glob('../../public/icons/westplay/*.{svg,p
 const ROLES: AppIconRole[] = [
   'maps',
   'music',
+  'netease',
+  'bilibili',
+  'qqMusic',
   'spotify',
   'podcasts',
   'radio',

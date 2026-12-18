@@ -11,9 +11,7 @@
      - 「YouTube」步 → 「哔哩哔哩」（`kr`）：登录态、登录/退出都走宿主的 `bilibili_*`；
      - 「登录 Spotify」步 → 「登录网易云音乐」（`Ar.spotify`）：走 `netease_*`；
      - 「登录 Apple Music」步 → 「登录 QQ 音乐」（`Ar.appleMusic`）：走 `qq_music_*`。
-     原来走的是 3.0 的 `youtube_*` / `spotify_*` / `apple_music_*` 命令，我们宿主没有，
-     按了没反应；演示屏的路由本来就给了这三个槽位（`youtube` → 哔哩哔哩、
-     `spotify` → 网易云音乐、`youtubeMusic` → QQ 音乐），跟着一起就对了。
+     引导沿用国内站点，账号页同时提供 YouTube（与 YouTube Music 共享）和 Spotify。
   2. 这几步底部按钮的文案：3.0 那份词条里 `accounts` 少了 `notNow`（CN 版新增三个站点时
      漏掉的），`a?l.continue:u.notNow` 取到 undefined，按钮就是个空白的灰圆。兜底成
      「跳过」（signedIn 时仍用词条里的「继续」）。
@@ -48,7 +46,7 @@ $krSignInAfter = 'onClick:()=>k(`bilibili_sign_in`)'
 
 # 2. Spotify / Apple Music 两步 → 网易云音乐 / QQ 音乐（`Ar`）
 $stepsBefore = 'var Ar={spotify:{name:`Spotify`,app:`spotify`,glow:W.spotify,signedIn:e=>e?.spotifySignedIn,signingIn:e=>e?.spotifySigningIn??!1,check:_e,signIn:he,signOut:ge},appleMusic:{name:`Apple Music`,app:`music`,glow:W.music,signedIn:e=>e?.appleMusicSignedIn,signingIn:e=>e?.appleMusicSigningIn??!1,check:Se,signIn:P,signOut:ve}}'
-$stepsAfter = 'var Ar={spotify:{name:`网易云音乐`,app:`spotify`,glow:W.spotify,signedIn:e=>e?.webLogins?.netease?.signedIn??null,signingIn:e=>e?.webLogins?.netease?.signingIn??!1,check:()=>k(`netease_check`),signIn:()=>k(`netease_sign_in`),signOut:()=>k(`netease_sign_out`)},appleMusic:{name:`QQ 音乐`,app:`youtubeMusic`,glow:W.spotify,signedIn:e=>e?.webLogins?.qqMusic?.signedIn??null,signingIn:e=>e?.webLogins?.qqMusic?.signingIn??!1,check:()=>k(`qq_music_check`),signIn:()=>k(`qq_music_sign_in`),signOut:()=>k(`qq_music_sign_out`)}}'
+$stepsAfter = 'var Ar={spotify:{name:`网易云音乐`,app:`netease`,glow:W.spotify,signedIn:e=>e?.webLogins?.netease?.signedIn??null,signingIn:e=>e?.webLogins?.netease?.signingIn??!1,check:()=>k(`netease_check`),signIn:()=>k(`netease_sign_in`),signOut:()=>k(`netease_sign_out`)},appleMusic:{name:`QQ 音乐`,app:`qqMusic`,glow:W.spotify,signedIn:e=>e?.webLogins?.qqMusic?.signedIn??null,signingIn:e=>e?.webLogins?.qqMusic?.signingIn??!1,check:()=>k(`qq_music_check`),signIn:()=>k(`qq_music_sign_in`),signOut:()=>k(`qq_music_sign_out`)}}'
 
 # 这两步的文案跟着服务走：`d=l[e]` 取的是词条里以服务 id 命名的块，
 # 而我们要的是 `accounts.netease` / `accounts.qqMusic`。
@@ -77,17 +75,24 @@ $kugouStepAfter = 'kugou:{name:`酷狗音乐`,app:`kugou`,glow:W.youtube,signIn:
 #     与它自己那个登录窗口）。这一行接在酷狗那行后面加，`ri`（行序）与 `De`（登录态）也要带上它。
 $kuwoRow = ',kuwo:{name:`酷我音乐`,app:`kuwo`,glow:W.scan,signIn:()=>k(`kuwo_sign_in`),signOut:()=>k(`kuwo_sign_out`),signingIn:e=>e?.kuwoSigningIn??!1,words:()=>({title:`酷我音乐`,sub:`登录后在卡车屏幕上播放自己的歌单，以及账号能播放的歌曲。`,signIn:`登录`,signOut:`退出登录`,signedIn:`已登录`,notSignedIn:`未登录`,finishInWindow:`请在酷我窗口中完成登录`,signingIn:{title:`登录`,text:`请在酷我自己的窗口里登录`}})}'
 $kuwoStepBefore = $kugouStepAfter
-$kuwoStepAfter = $kugouStepAfter + $kuwoRow
+# 还原 vendor-300 的两个账号入口。仅在进入账号页时唤起尚未检查的播放器。
+$originalRows = ',youtube:{name:`YouTube`,app:`youtube`,glow:W.youtube,signIn:fe,signOut:pe,signingIn:e=>e?.youtubeSigningIn??!1,words:e=>e.accounts},spotify:{name:`Spotify`,app:`spotify`,glow:W.spotify,signIn:he,signOut:ge,signingIn:e=>e?.spotifySigningIn??!1,words:e=>e.spotify}'
+$kuwoStepAfter = $kugouStepAfter + $kuwoRow + $originalRows
+$checksBefore = 'function ii({status:e,cw:t,signedIn:n}){let r=H(),'
+$checksAfter = 'function ii({status:e,cw:t,signedIn:n}){(0,h.useEffect)(()=>{if(n.youtube===null)me().catch(()=>{});if(n.spotify===null)_e().catch(()=>{})},[]);let r=H(),'
+$kuwoCheckBefore = 'k(`kugou_check`).catch(()=>{}),k(`apple_music_check`)'
+$kuwoCheckAfter = 'k(`kugou_check`).catch(()=>{}),k(`kuwo_check`).catch(()=>{}),k(`apple_music_check`)'
+
 
 # 5c. 行序与登录态：`ri` 里加 `kuwo`，`De`（status → 登录态）里加 `kuwoSignedIn`，左栏摘要加「酷我音乐」。
 $riBefore = 'ri=[`bilibili`,`netease`,`qqMusic`,`kugou`,`appleMusic`]'
-$riAfter = 'ri=[`bilibili`,`netease`,`qqMusic`,`kugou`,`kuwo`,`appleMusic`]'
+$riAfter = 'ri=[`bilibili`,`netease`,`qqMusic`,`kugou`,`kuwo`,`youtube`,`spotify`,`appleMusic`]'
 $signedBefore = 'kugou:typeof e?.kugouSignedIn===`boolean`?e.kugouSignedIn:null,appleMusic:'
-$signedAfter = 'kugou:typeof e?.kugouSignedIn===`boolean`?e.kugouSignedIn:null,kuwo:typeof e?.kuwoSignedIn===`boolean`?e.kuwoSignedIn:null,appleMusic:'
+$signedAfter = 'kugou:typeof e?.kugouSignedIn===`boolean`?e.kugouSignedIn:null,kuwo:typeof e?.kuwoSignedIn===`boolean`?e.kuwoSignedIn:null,youtube:typeof e?.youtubeSignedIn===`boolean`?e.youtubeSignedIn:null,spotify:typeof e?.spotifySignedIn===`boolean`?e.spotifySignedIn:null,appleMusic:'
 $noneBefore = 'a.kugou===null&&a.appleMusic===null?'
-$noneAfter = 'a.kugou===null&&a.kuwo===null&&a.appleMusic===null?'
+$noneAfter = 'a.kugou===null&&a.kuwo===null&&a.youtube===null&&a.spotify===null&&a.appleMusic===null?'
 $kuwoSummaryBefore = 'a.kugou&&`酷狗音乐`,a.appleMusic&&'
-$kuwoSummaryAfter = 'a.kugou&&`酷狗音乐`,a.kuwo&&`酷我音乐`,a.appleMusic&&'
+$kuwoSummaryAfter = 'a.kugou&&`酷狗音乐`,a.kuwo&&`酷我音乐`,a.youtube&&`YouTube`,a.spotify&&`Spotify`,a.appleMusic&&'
 
 # 6. 「关于」页的版本号：3.0 那份从 lazy chunk `app-B1Rt6EbS.js` 的 `getVersion()` 取，
 #    而 vendor 只发了 5 个文件、这个 chunk 不在，取不到就成了空行（`re()` 的 catch 给空串）。
@@ -124,13 +129,19 @@ $edits = @(
   @{ what = '服务登录步的按钮兜底文案'; before = $notNowSiteBefore; after = $notNowSiteAfter },
   @{ what = '哔哩哔哩登录步的按钮兜底文案'; before = $notNowAccountBefore; after = $notNowAccountAfter },
   @{ what = '账号页 Bilibili → 哔哩哔哩'; before = $nameBefore; after = $nameAfter },
+  @{ what = '哔哩哔哩引导预览'; before = 'return K(`youtube`,W.youtube,i?'; after = 'return K(`bilibili`,W.youtube,i?' },
+  @{ what = '哔哩哔哩账号预览'; before = 'name:`哔哩哔哩`,app:`youtube`'; after = 'name:`哔哩哔哩`,app:`bilibili`' },
+  @{ what = '网易云音乐账号预览'; before = 'app:`spotify`,glow:W.spotify,signIn:()=>k(`netease_sign_in`)'; after = 'app:`netease`,glow:W.spotify,signIn:()=>k(`netease_sign_in`)' },
+  @{ what = 'QQ 音乐账号预览'; before = 'app:`youtubeMusic`,glow:W.spotify,signIn:()=>k(`qq_music_sign_in`)'; after = 'app:`qqMusic`,glow:W.spotify,signIn:()=>k(`qq_music_sign_in`)' },
+  @{ what = '检查 YouTube 和 Spotify 登录态'; before = $checksBefore; after = $checksAfter },
+  @{ what = '检查酷我音乐登录态'; before = $kuwoCheckBefore; after = $kuwoCheckAfter },
   @{ what = '账号页词条 Bilibili → 哔哩哔哩'; before = $wordNameBefore; after = $wordNameAfter },
   @{ what = '账号页酷狗音乐一行的词条'; before = $kugouStepBefore; after = $kugouStepAfter },
-  @{ what = '账号页加「酷我音乐」一行'; before = $kuwoStepBefore; after = $kuwoStepAfter },
-  @{ what = '账号页行序带上 kuwo'; before = $riBefore; after = $riAfter },
-  @{ what = '账号页登录态带上 kuwoSignedIn'; before = $signedBefore; after = $signedAfter },
-  @{ what = '左栏账号摘要的空判断带上 kuwo'; before = $noneBefore; after = $noneAfter },
-  @{ what = '左栏账号摘要加「酷我音乐」'; before = $kuwoSummaryBefore; after = $kuwoSummaryAfter },
+  @{ what = '账号页加酷我音乐、YouTube 和 Spotify'; before = $kuwoStepBefore; after = $kuwoStepAfter },
+  @{ what = '账号页行序'; before = $riBefore; after = $riAfter },
+  @{ what = '账号页登录态'; before = $signedBefore; after = $signedAfter },
+  @{ what = '左栏账号摘要的空判断'; before = $noneBefore; after = $noneAfter },
+  @{ what = '左栏账号摘要'; before = $kuwoSummaryBefore; after = $kuwoSummaryAfter },
   @{ what = '「关于」页的版本号问宿主'; before = $versionBefore; after = $versionAfter },
   @{ what = '左栏账号摘要 Bilibili → 哔哩哔哩'; before = $summaryBefore; after = $summaryAfter }
 )

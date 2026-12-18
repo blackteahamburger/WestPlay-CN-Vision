@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import type { MediaSource } from '../../shared/media'
-import { command, useYouTube } from '../apps/youtube/youtube'
+import { command, useBilibili, useYouTube } from '../apps/youtube/youtube'
 import { sameVideo } from '../apps/youtube/follow'
 import { playOrPause, useSpotifySource } from '../apps/spotify/spotify'
 import { playOrPause as playOrPauseAppleMusic, useAppleMusicSource } from '../apps/music/appleMusic'
@@ -60,11 +60,11 @@ export function useWebAppSource(): { source: MediaSource; artwork: string | null
  * (owner 2026-11-25). YouTube's keeps the picture: its videos are the thing being watched.
  */
 export function useBilibiliSource(): { source: MediaSource; artwork: string | null } | null {
-  const video = useYouTube((store) => (store.videoSite === 'bilibili' ? store.current : null))
-  const held = useYouTube((store) => store.states.bilibili)
+  const video = useBilibili((store) => store.current)
+  const state = useBilibili((store) => store.state)
+  const at = useBilibili((store) => store.stateAt)
   if (!video) return null
-  const mine =
-    held.state && video && sameVideo({ video: video.video, at: 0 }, held.state.video ?? '') ? held.state : null
+  const mine = state && sameVideo({ video: video.video, at: 0 }, state.video ?? '') ? state : null
   const playing = mine?.state === 1
   return {
     artwork: video.thumbnail,
@@ -78,7 +78,7 @@ export function useBilibiliSource(): { source: MediaSource; artwork: string | nu
       status: playing ? 'playing' : 'paused',
       // Its player says where the video is, and when it said so (`held.at`): the card's progress.
       positionMs: Math.round((mine?.time ?? 0) * 1000),
-      positionAt: mine ? Math.round(performance.timeOrigin + held.at) : 0,
+      positionAt: mine ? Math.round(performance.timeOrigin + at) : 0,
       durationMs: Math.round((mine?.duration ?? 0) * 1000),
       controls: { playPause: true, next: true, previous: true, shuffle: false, repeat: false },
       shuffle: null,
@@ -102,15 +102,12 @@ export function useNowPlaying() {
   const bilibili = useBilibiliSource()
   const radio = useRadioSource()
   const video = useYouTube((store) => store.current)
-  // Bilibili's videos go the music card's way (cover and title, the three buttons); YouTube's keep
-  // the picture. `bilibili` above is that same video as a song, so the `video` slot only stands
-  // for YouTube's now.
-  const bilibiliShown = bilibili !== null
-  const videoState = useYouTube((store) => store.states.youtube.state)
+  // The two players can both keep a paused video. Only YouTube uses the live picture.
+  const videoState = useYouTube((store) => store.state)
   const videoPlaying =
     videoState?.state === 1 && video !== null && sameVideo({ video: video.video, at: 0 }, videoState.video ?? '')
   const playing = {
-    video: video !== null && videoPlaying && !bilibiliShown,
+    video: video !== null && videoPlaying,
     bilibili: bilibili?.source.status === 'playing',
     webApp: webApp?.source.status === 'playing',
     spotify: spotify?.source.status === 'playing',
@@ -124,8 +121,8 @@ export function useNowPlaying() {
     radio: radio?.source.status === 'playing',
   }
   const has = {
-    video: video !== null && !bilibiliShown,
-    bilibili: bilibiliShown,
+    video: video !== null,
+    bilibili: bilibili !== null,
     webApp: Boolean(webApp),
     spotify: Boolean(spotify),
     appleMusic: Boolean(appleMusic),
@@ -154,7 +151,7 @@ export function useNowPlayingTrack(): {
   playing: boolean
   playPause: (() => void) | null
 } | null {
-  const { showing, playing, webApp, spotify, appleMusic, youtubeMusic, qqMusic, netease, kugou, kuwo, player, radio, video } =
+  const { showing, playing, bilibili, webApp, spotify, appleMusic, youtubeMusic, qqMusic, netease, kugou, kuwo, player, radio, video } =
     useNowPlaying()
   const music = (
     player: { source: { title: string; artist: string; controls: { playPause: boolean } }; artwork: string | null },
@@ -175,8 +172,12 @@ export function useNowPlayingTrack(): {
             by: video.channel,
             artwork: video.thumbnail,
             playing: playing.video,
-            playPause: () => command({ action: playing.video ? 'pause' : 'play' }),
+            playPause: () => command({ action: playing.video ? 'pause' : 'play' }, 'youtube'),
           }
+        : null
+    case 'bilibili':
+      return bilibili
+        ? music(bilibili, () => command({ action: playing.bilibili ? 'pause' : 'play' }, 'bilibili'), playing.bilibili)
         : null
     case 'webApp':
       return webApp ? music(webApp, () => webAppCommand({ action: 'playPause' }), playing.webApp) : null

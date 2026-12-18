@@ -9,6 +9,9 @@
 export type AppIconRole =
   | 'maps'
   | 'music'
+  | 'netease'
+  | 'bilibili'
+  | 'qqMusic'
   | 'spotify'
   | 'podcasts'
   | 'radio'
@@ -31,7 +34,10 @@ export type AppIconRole =
 const FILES: Record<AppIconRole, string> = {
   maps: 'maps',
   music: 'music',
-  spotify: 'netease',
+  netease: 'netease',
+  bilibili: 'bilibili',
+  qqMusic: 'qq-music',
+  spotify: 'spotify',
   // The podcast slot's mark: kept for players' icon sets (`podcasts` is no longer an app).
   podcasts: 'qingting',
   radio: 'radio',
@@ -44,8 +50,8 @@ const FILES: Record<AppIconRole, string> = {
   // The timetable's own: a clock over a pair of timetables (public/icons/westplay/timetable.light.svg).
   timetable: 'timetable',
   weather: 'weather',
-  youtube: 'bilibili',
-  youtubeMusic: 'qq-music',
+  youtube: 'youtube',
+  youtubeMusic: 'youtube-music',
   player: 'player',
   // The two slots of their own: a clip card for Douyin, a note on Kugou's blue for Kugou Music.
   douyin: 'douyin',
