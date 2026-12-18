@@ -5,23 +5,25 @@
 # code inside it — that is what lets `-m netease_layer` find the code with no PYTHONPATH
 # (`crates/host/src/netease_layer.rs` explains and looks for exactly this shape).
 #
-# QQ Music's layer ships the same kind of runtime (`tools/scripts/build-qq-layer.ps1`), so this one is
-# seeded from it rather than downloading another: only what the layer imports is copied over.
+# Reuse the embedded interpreter from a staged or installed copy of WestPlay.
 #
 #     pwsh -File tools/scripts/build-netease-layer.ps1
 #
-# Result: `netease-layer/` beside the sources, ~19 MB, which the installer carries as
-# `netease-layer/` (`app/tauri.conf.json`).
+# A local build uses netease-layer/. The installer has a separate staging folder
+# so a full development interpreter or an old copy of the service isn't bundled.
+param([switch]$ForInstaller)
 
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $sources = Join-Path $root 'netease_layer'
-$output = Join-Path $root 'netease-layer'
+$local = Join-Path $root 'netease-layer'
+$output = if ($ForInstaller) { Join-Path $root 'target\installer\music' } else { $local }
 $staged = Join-Path $output 'python'
-# QQ Music's layer carries an embeddable CPython; this one is seeded from it. Both places it can be
-# are tried: the staged copy in the source tree, and an installed WestPlay beside it.
 $seeds = @(
+    (Join-Path $local 'python'),
+    $staged,
+    (Join-Path $env:LOCALAPPDATA 'WestPlay\netease-layer\python'),
     (Join-Path $root 'app\qq-music-layer\python'),
     (Join-Path $root '..\WestPlay\qq-music-layer\python'),
     'D:\WestPlay\qq-music-layer\python',
@@ -39,7 +41,6 @@ Write-Host "WestPlay's NetEase Cloud Music layer" -ForegroundColor Cyan
 Write-Host "  sources  $sources"
 Write-Host "  output   $output"
 
-if (Test-Path $output) { Remove-Item $output -Recurse -Force }
 New-Item -ItemType Directory -Path (Join-Path $staged 'netease_layer') -Force | Out-Null
 
 # The interpreter: the pieces this layer imports, and nothing else.
@@ -58,35 +59,26 @@ $files = @(
 foreach ($name in $files) {
     $from = Join-Path $seed $name
     if (-not (Test-Path $from)) { throw "Missing from the seed interpreter: $name" }
-    Copy-Item $from (Join-Path $staged $name)
+    if ($seed -ne $staged) { Copy-Item -LiteralPath $from -Destination (Join-Path $staged $name) }
 }
 
 # The layer's code, inside the runtime's folder (see above).
-Copy-Item (Join-Path $sources '*.py') (Join-Path $staged 'netease_layer')
-Copy-Item (Join-Path $sources 'tests') (Join-Path $staged 'netease_layer\tests') -Recurse
-Get-ChildItem (Join-Path $staged 'netease_layer') -Recurse -Directory -Filter '__pycache__' |
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+$modules = Join-Path $staged 'netease_layer'
+Copy-Item (Join-Path $sources '*.py') $modules -Force
 
-# It must answer on its own, or the installer would ship a layer that never starts.
-Write-Host "  checking it starts..." -ForegroundColor Yellow
-$state = Join-Path $env:TEMP ("westplay-netease-" + [guid]::NewGuid().ToString('n'))
-$process = Start-Process -FilePath (Join-Path $staged 'python.exe') `
-    -ArgumentList '-m', 'netease_layer', '--port', '8797', '--state', $state `
-    -WorkingDirectory $staged -PassThru -WindowStyle Hidden `
-    -RedirectStandardOutput (Join-Path $env:TEMP 'westplay-netease.out') `
-    -RedirectStandardError (Join-Path $env:TEMP 'westplay-netease.err')
-Start-Sleep -Seconds 5
-$answered = $false
+# Keep a previous code-only installation in sync when the build directory is reused.
+$legacy = Join-Path $output 'netease_layer'
+if (Test-Path -LiteralPath $legacy -PathType Container) {
+    Copy-Item (Join-Path $sources '*.py') $legacy -Force
+}
+
+# Use the same working directory and interpreter as WestPlay.
+Push-Location -LiteralPath $output
 try {
-    $answer = Invoke-RestMethod -Uri 'http://127.0.0.1:8797/api/health' -TimeoutSec 5
-    $answered = $answer.ok -eq $true
-} catch { $answered = $false }
-if (-not $process.HasExited) { $process.Kill() }
-Remove-Item $state -Recurse -Force -ErrorAction SilentlyContinue
-if (-not $answered) {
-    Get-Content (Join-Path $env:TEMP 'westplay-netease.err') -ErrorAction SilentlyContinue |
-        Select-Object -First 20 | ForEach-Object { Write-Host "    $_" -ForegroundColor Red }
-    throw "The layer didn't answer on /api/health"
+    & (Join-Path $staged 'python.exe') -B (Join-Path $sources 'tests\test_layer.py') BundledServiceTests
+    if ($LASTEXITCODE -ne 0) { throw "Music service checks failed ($LASTEXITCODE)" }
+} finally {
+    Pop-Location
 }
 
 $size = (Get-ChildItem $output -Recurse -File | Measure-Object -Property Length -Sum).Sum

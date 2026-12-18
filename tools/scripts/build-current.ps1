@@ -18,6 +18,9 @@ $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content 'D:\WestPlay-dev\keys\westplay-cn.k
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
 
 Set-Location $root
+# 打包前刷新网易云、酷狗和酷我共用的服务，避免沿用上次的 Python 代码。
+& (Join-Path $PSScriptRoot 'build-netease-layer.ps1') -ForInstaller
+
 # 插件（westplay.dll）要跟着出：这一步以前没有，`target/release/westplay.dll` 一直是上一次谁手动编的产物，
 # 改了 crates/plugin 也进不了包——2026-12-06 玩家那次「游戏里不显示车机」就是它：装的是 12-01 的旧插件、
 # 配 3.0.5 的 host 与页面。编好再拷进 app/dist-plugin（bundle 从这里取，不是 target/release）。

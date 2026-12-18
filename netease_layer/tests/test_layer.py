@@ -7,9 +7,57 @@ actually returns. The live calls are in `test_live.py`, which needs the network 
 `NETEASE_LIVE=1` is set.
 """
 
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
+from contextlib import closing
+from http.client import HTTPConnection
+from threading import Timer
 
 from netease_layer import api, crypto, server
+
+
+class BundledServiceTests(unittest.TestCase):
+    def test_all_three_services_and_the_kuwo_sign_in_page(self):
+        # An older bundle answered NetEase health yet returned 404 for every Kuwo request.
+        with tempfile.TemporaryDirectory() as state, subprocess.Popen(
+            [sys.executable, "-B", "-m", "netease_layer", "--port", "0", "--state", state],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as layer:
+            # Keep the build bounded if the staged interpreter starts but never announces its port.
+            timeout = Timer(25, layer.kill)
+            timeout.start()
+            try:
+                ready = json.loads(layer.stdout.readline())
+                self.assertTrue(ready["ok"])
+                for route in ("/api/health", "/kugou/health", "/kuwo/health", "/kuwo/login"):
+                    with self.subTest(route=route):
+                        self.check_route(ready["port"], route)
+            finally:
+                layer.stdin.close()
+                try:
+                    layer.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    layer.kill()
+                    raise
+                finally:
+                    timeout.cancel()
+
+    def check_route(self, port, route):
+        with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+            connection.request("GET", route)
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            body = response.read()
+            if route == "/kuwo/login":
+                self.assertEqual(response.headers.get_content_type(), "text/html")
+                self.assertIn(b'id="wx"', body)
+                self.assertIn(b'id="tab-sms"', body)
+            else:
+                self.assertTrue(json.loads(body)["ok"])
 
 
 class CryptoTests(unittest.TestCase):
@@ -78,7 +126,7 @@ class FlattenTests(unittest.TestCase):
         self.assertEqual(got["translation"], "")
 
     def test_a_url_answer_says_when_there_is_no_right_to_the_song(self):
-        got = server._url_answer({"data": [{"url": None, "code": -110}]})
+        got = server._url_answer({"data": [{"url": None, "code": -110}]}, 8788)
         self.assertEqual(got["url"], "")
         self.assertEqual(got["code"], -110)
 
