@@ -174,6 +174,8 @@ fn hanging_turn(p: [f32; 3], level: f32) -> [f32; 3] {
 const BODY: usize = 0;
 const SCREEN: usize = 1;
 
+pub(crate) mod phone;
+
 /// A `.pmg` (version 0x15) as the source is laid out (as Kedi739's was): its header's counts and offsets
 /// (words), each piece's record (100 bytes) and its fields (words: its index and vertex counts, its material, its bounds (a
 /// sphere's centre and radius, a box's least and greatest corners), its vertices' stride and where their
@@ -498,7 +500,7 @@ fn body_material() -> String {
 /// Its screen: the game's own GPS screen material (`/automat/d8/d8187d0c1f48c659.mat`, the Scania's too: lit
 /// at night as a screen is), on WestPlay's texture; by day at 1500 rather than the trucks' 2000 (owner 2026-11-11:
 /// "unacceptably bright"), 10 at night as theirs.
-fn screen_material(texture: &str) -> String {
+pub(crate) fn screen_material(texture: &str) -> String {
     format!(
         "effect : \"eut2.dif.lum.rfx\" {{\n\tadditional_ambient : 0.000000\n\tdiffuse : {{ 0.132868 , 0.132868 , 0.132868 }}\n\tluminance_night : 10.000000\n\tluminance_output : 1500.000000\n\treflection : 0.000000\n\tshininess : 40.000000\n\tspecular : {{ 0.010023 , 0.010023 , 0.010023 }}\n\ttexture : \"texture_base\" {{\n\t\tsource : \"{texture}\"\n\t\tsampler : default\n\t}}\n}}\n"
     )
@@ -532,8 +534,12 @@ struct Piece {
 }
 
 fn source_piece(index: usize) -> Result<Piece, String> {
-    let table = word(SOURCE_PMG, PIECES_AT)? as usize;
-    let record = SOURCE_PMG.get(table + index * PIECE_SIZE..table + (index + 1) * PIECE_SIZE).ok_or("no piece")?;
+    read_piece(SOURCE_PMG, index)
+}
+
+fn read_piece(data: &[u8], index: usize) -> Result<Piece, String> {
+    let table = word(data, PIECES_AT)? as usize;
+    let record = data.get(table + index * PIECE_SIZE..table + (index + 1) * PIECE_SIZE).ok_or("no piece")?;
     let field = |field: usize| word(record, field).map(|value| value as usize);
     let (count, stride, positions) = (field(PIECE_VERTICES)?, field(PIECE_STRIDE)?, field(PIECE_POSITIONS)?);
     // Its vertices interleaved: position, normal (+12), colour (+24), texture coordinate (+28).
@@ -544,9 +550,9 @@ fn source_piece(index: usize) -> Result<Piece, String> {
     if !interleaved {
         return Err(format!("piece {index} isn't laid out as read"));
     }
-    let vertices = SOURCE_PMG.get(positions..positions + count * stride).ok_or("vertices past the end")?;
+    let vertices = data.get(positions..positions + count * stride).ok_or("vertices past the end")?;
     let at = field(PIECE_INDEX_AT)?;
-    let indices = SOURCE_PMG.get(at..at + field(PIECE_INDICES)? * 2).ok_or("indices past the end")?;
+    let indices = data.get(at..at + field(PIECE_INDICES)? * 2).ok_or("indices past the end")?;
     Ok(Piece { record: record.to_vec(), vertices: vertices.to_vec(), indices: indices.to_vec() })
 }
 
