@@ -101,7 +101,6 @@ body,
 .shell {
   --text: #fff;
   --text-dim: rgb(255 255 255 / 0.68);
-  --chip: rgb(0 0 0 / 0.22);
   /* Behind an open app (CarPlay's system background). */
   --app-background: #0b0b0d;
   position: relative;
@@ -113,7 +112,6 @@ body,
 .shell.appearance-light {
   --text: #14161a;
   --text-dim: rgb(20 22 26 / 0.62);
-  --chip: rgb(255 255 255 / 0.5);
   --app-background: #f2f2f6;
 }
 

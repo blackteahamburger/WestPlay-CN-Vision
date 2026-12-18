@@ -79,11 +79,9 @@
   filter: var(--shadow-icon-large);
 }
 
-.label {
+.home-grid .label {
   padding: 5px 10px 6px;
-  border-radius: 14px;
-  background: var(--chip);
-  backdrop-filter: blur(16px) saturate(150%);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
   max-width: 100%;
   /* Never squeezed by a short row (with overflow hidden, a flex item may shrink below its text): its lines are what
      Home measures to make its row as tall as they need. */
@@ -100,6 +98,10 @@
   text-align: center;
 }
 
+.appearance-light .home-grid .label {
+  text-shadow: 0 0 3px rgb(255 255 255 / 0.8);
+}
+
 /* Compact (pages.ts: a short screen, where full-size cells don't fit two rows): smaller icons and names. */
 .home-pages.compact .app {
   gap: 8px;
@@ -107,7 +109,6 @@
 
 .home-pages.compact .label {
   padding: 3px 10px 4px;
-  border-radius: 10px;
   font-size: calc(21px * var(--text-scale, 1));
   line-height: calc(24 / 21);
 }
