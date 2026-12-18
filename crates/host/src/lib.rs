@@ -168,7 +168,7 @@ pub struct Status {
     pub web_logins: weblogin::Logins,
     /// Whether KuGou Music is signed in, as its layer says (`/kugou/health`; `None`: its layer isn't there).
     pub kugou_signed_in: Option<bool>,
-    /// Whether the desktop QR sign-in window is open.
+    /// Whether the official KuGou sign-in window is open on the desktop.
     pub kugou_signing_in: bool,
     /// Whether Kuwo Music is signed in, as the same layer says (`/kuwo/health`; `None`: its layer isn't
     /// there), and whether its sign-in page is open in a window on the desktop.
@@ -196,7 +196,7 @@ pub struct AccountRequests {
     pub bilibili: AccountRequest,
     pub netease: AccountRequest,
     pub qq_music: AccountRequest,
-    /// KuGou Music's account. The layer serves the desktop QR and signs the user out.
+    /// KuGou's official sign-in shares the local player's account with the cabin.
     pub kugou: AccountRequest,
     /// Kuwo's session is established on its official site and used by the local music service.
     pub kuwo: AccountRequest,
@@ -657,14 +657,11 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
     // window, and comes back once the window is done — the app sent its Start once and won't again
     // (owner 2026-11-28).
     let mut qq_music_back_after_sign_out = false;
-    // KuGou Music's sign-in window (`signin::KUGOU`): its QR, served by its own layer, in a window on the PC's
-    // desktop — the phone scans it there, so the cab has no part in it (owner 2026-11-28).
+    // Each music site has a dedicated desktop window and its own cookie polling interval.
     let mut kugou_sign_in: Option<signin::SignInWindow> = None;
-    // Kuwo's official sign-in window, on its own profile.
     let mut kuwo_sign_in: Option<signin::SignInWindow> = None;
-    // The last time that window's cookies were read (`None`: not read since it opened). The loop below runs
-    // every millisecond; WebView2 answers a cookie read asynchronously, so it's asked every two seconds.
-    let mut kuwo_cookies_at: Option<std::time::Instant> = None;
+    let mut kugou_cookies_at: Option<Instant> = None;
+    let mut kuwo_cookies_at: Option<Instant> = None;
     // NetEase Cloud Music's layer (`netease_layer`): the app starts it, and the host finds the port it
     // came up on. The page asks this host for it, then talks to the layer itself over the loopback.
     let netease = netease_music::Netease::new();
@@ -838,106 +835,51 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 AccountAction::Check => apple_music::Command::Start,
             });
         }
-        // KuGou Music's account: its own layer's (`/kugou/health`). Signing in is the QR its layer serves
-        // (`/kugou/login`), in a window of WestPlay's on the PC's desktop — the phone scans it there, and the
-        // window closes itself once the layer is signed in; signing out is the layer's own route, and asking is
-        // what the status already does every pass.
-        if let Some(action) = config.accounts.kugou.take() {
-            match action {
-                AccountAction::SignIn => {
-                    if let Some(port) = netease_layer::PORTS
-                        .iter()
-                        .copied()
-                        .find(|&port| netease_layer::health(port).is_some())
-                    {
-                        let address = format!("http://127.0.0.1:{port}/kugou/login");
-                        let opened = crate::webview::environment_for(&config.data_dir.join("webview2-kugou"))
-                            .and_then(|environment| signin::SignInWindow::open_at(&environment, &signin::KUGOU, &address));
-                        match opened {
-                            Ok(window) => {
-                                log!("[kugou] sign-in window open at {address}");
-                                kugou_sign_in = Some(window);
-                            }
-                            Err(error) => log!("[kugou] sign-in window didn't open: {error:?}"),
+        // Desktop sign-ins share the same official sites and player sessions as cabin sign-ins.
+        for (request, window, checked, name, site, sign_out, accept) in [
+            (
+                &config.accounts.kugou, &mut kugou_sign_in, &mut kugou_cookies_at, "kugou", &signin::KUGOU,
+                netease_layer::kugou_sign_out as fn(u16) -> bool, netease_layer::accept_kugou_session as fn(&str) -> bool,
+            ),
+            (
+                &config.accounts.kuwo, &mut kuwo_sign_in, &mut kuwo_cookies_at, "kuwo", &signin::KUWO,
+                netease_layer::kuwo_sign_out, netease_layer::accept_kuwo_session,
+            ),
+        ] {
+            let port = || netease_layer::PORTS.iter().copied().find(|&port| netease_layer::health(port).is_some());
+            match request.take() {
+                Some(AccountAction::SignIn) => {
+                    if let Some(open) = window.as_ref() {
+                        open.bring_forward();
+                    } else if port().is_some() {
+                        let profile = config.data_dir.join(format!("webview2-{name}"));
+                        match webview::environment_for(&profile).and_then(|env| signin::SignInWindow::open(&env, site)) {
+                            Ok(open) => *window = Some(open),
+                            Err(error) => log!("[{name}] sign-in window didn't open: {error:?}"),
                         }
                     } else {
-                        log!("[kugou] sign-in: its layer isn't running");
+                        log!("[{name}] sign-in: its layer isn't running");
                     }
                 }
-                AccountAction::SignOut => {
-                    if let Some(port) = netease_layer::PORTS
-                        .iter()
-                        .copied()
-                        .find(|&port| netease_layer::health(port).is_some())
-                    {
-                        let signed_out = netease_layer::kugou_sign_out(port);
-                        log!("[kugou] signed out on its layer: {signed_out}");
-                    }
+                Some(AccountAction::SignOut) => {
+                    *window = None;
+                    *checked = None;
+                    let signed_out = port().is_some_and(sign_out);
+                    log!("[{name}] signed out on its layer: {signed_out}");
                 }
-                AccountAction::Check => {}
+                Some(AccountAction::Check) | None => {}
             }
-        }
-        // KuGou Music's window: the page says it's signed in once the phone's scan did (the layer's own
-        // `/kugou/health` is what the status reads), and it's closed then — or a player closed it, and that's
-        // that (the account stays as it was).
-        if let Some(progress) = kugou_sign_in.as_ref().map(signin::SignInWindow::progress)
-            && progress != signin::Progress::Signing
-        {
-            log!("[kugou] sign-in window done: {progress:?}");
-            kugou_sign_in = None;
-        }
-        // Kuwo owns the login dialog. The local player must be available to receive the resulting session.
-        if let Some(action) = config.accounts.kuwo.take() {
-            match action {
-                AccountAction::SignIn => {
-                    if let Some(window) = &kuwo_sign_in {
-                        window.bring_forward();
-                    } else if netease_layer::PORTS.iter().any(|&port| netease_layer::health(port).is_some()) {
-                        let opened = crate::webview::environment_for(&config.data_dir.join("webview2-kuwo"))
-                            .and_then(|environment| signin::SignInWindow::open(&environment, &signin::KUWO));
-                        match opened {
-                            Ok(window) => {
-                                log!("[kuwo] official sign-in window open");
-                                kuwo_sign_in = Some(window);
-                            }
-                            Err(error) => log!("[kuwo] sign-in window didn't open: {error:?}"),
-                        }
-                    } else {
-                        log!("[kuwo] sign-in: its layer isn't running");
+            if let Some(open) = window.as_ref() {
+                let done = open.progress() != signin::Progress::Signing;
+                // Check once more if the provider closes its window immediately after approval.
+                if done || checked.is_none_or(|last| last.elapsed() >= Duration::from_secs(2)) {
+                    *checked = Some(Instant::now());
+                    if open.take_cookies().as_deref().is_some_and(accept) || done {
+                        *checked = None;
+                        *window = None;
                     }
-                }
-                AccountAction::SignOut => {
-                    if let Some(port) = netease_layer::PORTS
-                        .iter()
-                        .copied()
-                        .find(|&port| netease_layer::health(port).is_some())
-                    {
-                        let signed_out = netease_layer::kuwo_sign_out(port);
-                        log!("[kuwo] signed out on its layer: {signed_out}");
-                    }
-                }
-                AccountAction::Check => {}
-            }
-        }
-        // Official account login and third-party callbacks both complete in Kuwo's own profile.
-        if let Some(window) = kuwo_sign_in.as_ref() {
-            let now = std::time::Instant::now();
-            if kuwo_cookies_at.is_none_or(|last| now.duration_since(last) >= std::time::Duration::from_secs(2)) {
-                kuwo_cookies_at = Some(now);
-                if window.take_cookies().as_deref().is_some_and(netease_layer::accept_kuwo_session) {
-                    log!("[kuwo] the music service accepted the official sign-in");
-                    kuwo_cookies_at = None;
-                    kuwo_sign_in = None;
                 }
             }
-        }
-        // The player can also close the window without finishing sign-in.
-        if let Some(progress) = kuwo_sign_in.as_ref().map(signin::SignInWindow::progress)
-            && progress != signin::Progress::Signing
-        {
-            log!("[kuwo] sign-in window done: {progress:?}");
-            kuwo_cookies_at = None;
-            kuwo_sign_in = None;
         }
         // The companion's Bilibili, NetEase Cloud Music and QQ Music sign-ins: their own pages in a window on the
         // desktop, on the profiles the apps in the cab show them on (weblogin.rs).
@@ -1182,15 +1124,19 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             }
             status.web_logins = now;
         }
-        // KuGou Music's account, on the same layer's own route (`/kugou/health`): its app in the cab signs
-        // in by a QR, so the layer is the one that holds it, and its answer is as live as NetEase's.
-        // Kuwo Music's is the same layer's other pair of routes (`/kuwo/health`), and its sign-in page's
-        // window decides whether it's signing in.
+        // Both interfaces use the same player account for each music service.
         let layer_port = netease_layer::PORTS
             .iter()
             .copied()
             .find(|&port| netease_layer::health(port).is_some());
+        let previous = status.kugou_signed_in;
         status.kugou_signed_in = layer_port.and_then(netease_layer::kugou);
+        if let Some(signed_in) = status.kugou_signed_in
+            && previous != Some(signed_in)
+        {
+            // A desktop account change can arrive while the cabin's favorites are open.
+            let _ = webview.post_json(&serde_json::json!({"type":"kugouAccount","signedIn":signed_in}).to_string());
+        }
         status.kugou_signing_in = kugou_sign_in.is_some();
         status.kuwo_signed_in = layer_port.and_then(netease_layer::kuwo);
         status.kuwo_signing_in = kuwo_sign_in.is_some();
@@ -1700,7 +1646,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                         login.command(&stage, command);
                     }
                 }
-                Some(PageMessage::KuwoSignIn) => unreachable!(),
+                Some(PageMessage::KugouSignIn | PageMessage::KuwoSignIn) => unreachable!(),
                 // The page announces itself when it (re)loads; it missed everything sent before, so send the
                 // current state again (some of it is otherwise only sent when it changes).
                 Some(PageMessage::Ready) => {
@@ -2986,6 +2932,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     || profile("webview2-apple-music"), |app| Ok(app.view().environment().clone())),
                 Service::QqMusic => qq_music.as_ref().map_or_else(
                     || profile("webview2-qq-music"), |app| Ok(app.environment().clone())),
+                Service::Kugou => profile("webview2-kugou"),
                 Service::Kuwo => profile("webview2-kuwo"),
             };
             webapp_selected = 0;
@@ -3021,7 +2968,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                         Service::AppleMusic => {
                             if let Some(player) = &apple_music { let _ = player.view().navigate(apple_music::HOME); }
                         }
-                        Service::Kuwo | Service::QqMusic => {}
+                        Service::Kugou | Service::Kuwo | Service::QqMusic => {}
                     },
                     _ => {}
                 }
@@ -4282,6 +4229,7 @@ fn cab_webview(stage: &Stage, width: u32, height: u32, user_data: &std::path::Pa
 #[derive(Debug, PartialEq, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum PageMessage {
+    KugouSignIn,
     KuwoSignIn,
     CabinLogin { id: u32, command: safari::login::Command },
     /// Posted when the page (re)loads.

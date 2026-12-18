@@ -219,15 +219,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_html(self, page: str, status: int = 200) -> None:
-        body = page.encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
     def _fail(self, error: Exception, status: int = 502) -> None:
         code = getattr(error, "code", None)
         self._send({"error": str(error), "code": code}, status)
@@ -476,14 +467,14 @@ class Handler(BaseHTTPRequestHandler):
             # KuGou Music, in this same layer (`kugou.py`): the app's own routes, the same shapes.
             if path == "/kugou/health":
                 return self._send({"ok": True, **kugou.account_public()})
-            # The sign-in window's own page (`kugou.py`'s `LOGIN_PAGE`): the QR, and the phone's scan. WestPlay's
-            # window on the PC's desktop shows it, so signing in needs the cab's app no more (owner 2026-11-28).
-            if path == "/kugou/login":
-                return self._send_html(kugou.LOGIN_PAGE)
-            if path == "/kugou/qr":
-                return self._send(kugou.qr_start())
-            if path == "/kugou/qr/check":
-                return self._send(kugou.qr_state(one("key")))
+            # Only the native host hands the confirmed account to the player. Never accept it in a URL.
+            if path == "/kugou/cookie":
+                if method != "POST" or self.headers.get("Origin") or self.headers.get_content_type() != "application/json":
+                    return self._send({"error": "expected a native session"}, 403)
+                session = body.get("cookie") if isinstance(body, dict) else None
+                if not isinstance(session, str) or not kugou.take_session(session):
+                    return self._send({"signedIn": False}, 400)
+                return self._send({"signedIn": True})
             if path == "/kugou/signout":
                 kugou.forget()
                 return self._send({"ok": True})
@@ -501,7 +492,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if path == "/kugou/favorites":
                 if not kugou.signed_in():
-                    # Not a failure: the page shows the QR itself when it hears "signin".
+                    # The cabin offers to open the official sign-in dialog.
                     return self._send({"playlists": [], "more": False, "note": "signin"})
                 return self._send(kugou.favourites(number("page", 1), number("size", 30)))
             if path == "/kugou/search":
@@ -529,10 +520,10 @@ class Handler(BaseHTTPRequestHandler):
             # Kuwo Music, in this same layer (`kuwo.py`): the app's own routes, the same shapes as KuGou's.
             if path == "/kuwo/health":
                 return self._send(kuwo.account_public())
-            # Old shortcuts go to Kuwo itself. Only its website accepts credentials.
-            if path == "/kuwo/login":
+            # Send old sign-in shortcuts to the provider. WestPlay no longer draws a login page.
+            if path in ("/kugou/login", "/kuwo/login"):
                 self.send_response(303)
-                self.send_header("Location", kuwo.HOME)
+                self.send_header("Location", kugou.HOME if path == "/kugou/login" else kuwo.HOME)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return

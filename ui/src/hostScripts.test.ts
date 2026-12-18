@@ -5,6 +5,7 @@ import bilibili from '../../crates/host/src/bilibili.js?raw'
 import qqMusic from '../../crates/host/src/qq_music.js?raw'
 import qqSignIn from '../../crates/host/src/qq_music_sign_in.js?raw'
 import neteaseSignIn from '../../crates/host/src/netease_sign_in.js?raw'
+import kugouSignIn from '../../crates/host/src/kugou_sign_in.js?raw'
 import kuwoSignIn from '../../crates/host/src/kuwo_sign_in.js?raw'
 import loginField from '../../crates/host/src/safari/login_field.js?raw'
 import cabSound from '../../crates/host/src/cab_sound.js?raw'
@@ -28,6 +29,7 @@ const AS_RUN: Record<string, string[]> = {
   'YouTube Music': [cabSound, youtubeMusic],
   Spotify: [cabSound, spotify],
   "Apple Music's sign-in": [appleMusicSignIn],
+  'KuGou sign-in': [loginField, kugouSignIn],
   'Kuwo sign-in': [loginField, kuwoSignIn],
   'NetEase sign-in': [neteaseSignIn],
   'QQ Music sign-in': [loginField, qqSignIn],
@@ -148,6 +150,7 @@ describe('the official sign-in pages', () => {
   const sites = [
     { host: 'music.163.com', script: neteaseSignIn, selector: '.m-tophead [data-action="login"]', cookie: 'MUSIC_U=test' },
     { host: 'y.qq.com', script: qqSignIn, selector: '.mod_top_login .top_login__link', cookie: 'qm_keyst=test' },
+    { host: 'www.kugou.com', script: kugouSignIn, selector: '.cmhead1_d5._login', cookie: '' },
     { host: 'www.kuwo.cn', script: kuwoSignIn, selector: '.head .reg_text span', cookie: '' },
   ]
   for (const { host, script, selector, cookie } of sites) {
@@ -179,8 +182,9 @@ describe('the official sign-in pages', () => {
       expect(clicks).toBe(0)
       doc.readyState = 'interactive'
       tick()
-      if (host === 'y.qq.com') expect(clicks).toBe(0)
+      if (host === 'y.qq.com' || host === 'www.kugou.com') expect(clicks).toBe(0)
       button.onclick = true
+      doc.readyState = 'complete'
       tick()
       tick()
       expect(clicks).toBe(1)

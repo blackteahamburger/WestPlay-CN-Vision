@@ -193,6 +193,7 @@ export interface GpsReceiver {
 }
 
 export type HostMessage =
+  | { type: 'kugouAccount'; signedIn: boolean }
   | { type: 'cabinLogin'; state: CabinLoginState | null }
   | { type: 'gpsReceivers'; receivers: Record<string, GpsReceiver> }
   | { type: 'telemetry'; data: Telemetry }
@@ -495,6 +496,7 @@ export function toEqualizer(value: unknown): Equalizer {
 }
 
 export type PageMessage =
+  | { type: 'kugouSignIn' }
   | { type: 'kuwoSignIn' }
   | { type: 'cabinLogin'; id: number; command: CabinLoginCommand }
   | { type: 'ready' }
@@ -610,7 +612,7 @@ export interface SafariList {
 
 export interface CabinLoginState {
   id: number
-  app: 'youtube' | 'youtubeMusic' | 'bilibili' | 'spotify' | 'music' | 'qqMusic' | 'kuwo'
+  app: 'youtube' | 'youtubeMusic' | 'bilibili' | 'spotify' | 'music' | 'qqMusic' | 'kugou' | 'kuwo'
   host: string
   back: boolean
   loading: boolean

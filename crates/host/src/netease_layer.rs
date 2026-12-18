@@ -284,8 +284,6 @@ fn request(port: u16, method: &str, path: &str) -> Option<serde_json::Value> {
 }
 
 /// KuGou Music's account, as its own routes answer it (`/kugou/health`): `None` when its layer isn't there.
-/// The account is the layer's — the cab's own app signs in by a QR (`ui/src/cabin/apps/kugou`), and the
-/// companion's accounts page shows it from here (owner 2026-11-28).
 pub fn kugou(port: u16) -> Option<bool> {
     let parsed = request(port, "GET", "/kugou/health")?;
     parsed.get("signedIn").and_then(|v| v.as_bool())
@@ -294,6 +292,34 @@ pub fn kugou(port: u16) -> Option<bool> {
 /// Signs KuGou Music out on the layer: its own route (`/kugou/signout`), the account's token dropped there.
 pub fn kugou_sign_out(port: u16) -> bool {
     request(port, "POST", "/kugou/signout").is_some()
+}
+
+/// Forward just the official KuGou account fields to the local player, never the whole browser profile.
+fn kugou_session(cookies: &str) -> Option<String> {
+    cookies.split(';').find_map(|item| {
+        let value = item.trim().strip_prefix("KuGoo=")?;
+        let mut user = false;
+        let mut token = false;
+        let mut fields = Vec::new();
+        for part in value.split('&') {
+            let Some((key, value)) = part.split_once('=') else { continue };
+            match key {
+                "KugooID" => user = value.parse::<u64>().is_ok_and(|id| id > 0),
+                "t" => token = !value.is_empty(),
+                "NickName" | "Pic" => {}
+                _ => continue,
+            }
+            fields.push(part);
+        }
+        (user && token).then(|| fields.join("&"))
+    })
+}
+
+pub(crate) fn accept_kugou_session(cookies: &str) -> bool {
+    let Some(session) = kugou_session(cookies) else { return false };
+    PORTS.iter().copied().find(|&port| health(port).is_some())
+        .and_then(|port| post_json(port, "/kugou/cookie", &session))
+        .and_then(|answer| answer.get("signedIn").and_then(|value| value.as_bool())) == Some(true)
 }
 
 /// Kuwo Music's account, as its own routes answer it (`/kuwo/health`): `None` when its layer isn't there.
@@ -362,6 +388,21 @@ fn wait_until_answering(port: u16, timeout: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kugou_only_accepts_an_account_from_its_own_session() {
+        for guest in [
+            "kg_mid=anonymous",
+            "other=KugooID=7&t=test",
+            "KuGoo=KugooID=0&t=test",
+            "KuGoo=KugooID=7&t=",
+            "KuGoo=KugooID=7; KuGoo=t=test",
+        ] {
+            assert_eq!(kugou_session(guest), None);
+        }
+        let sample = "kg_mid=device; KuGoo=KugooID=7&extra=skip&t=test==&NickName=guest; other=skip";
+        assert_eq!(kugou_session(sample).as_deref(), Some("KugooID=7&t=test==&NickName=guest"));
+    }
 
     /// The port sits clear of everything that commonly holds one on a player's PC.
     #[test]

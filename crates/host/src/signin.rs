@@ -124,18 +124,14 @@ pub const APPLE_MUSIC: Site = Site {
     cookie_origins: &[],
     signing_out: false,
 };
-/// KuGou Music's sign-in: the QR its own layer serves (`netease_layer`, `/kugou/login`), in a window of
-/// WestPlay's on the PC's desktop — the phone scans it there, nothing of the account passing through WestPlay. The
-/// layer's port isn't known until it runs, so the address is filled in as the window opens
-/// ([`SignInWindow::open_at`]); the page itself says `{"signedIn":true}` once the scan signed the layer in.
+/// KuGou's own site opens its login iframe and handles the QR confirmation.
 pub const KUGOU: Site = Site {
-    sign_in: "http://127.0.0.1:8788/kugou/login",
+    sign_in: "https://www.kugou.com/",
     title: "Sign in to KuGou Music - WestPlay",
-    home: "http://127.0.0.1:8788/kugou/login",
+    home: "https://www.kugou.com/",
     not_yet: None,
-    // A site whose page says it's signed in: what earns the message handler. The page does the telling itself.
-    page_says: Some("/* The page itself says when it is signed in. */"),
-    cookie_origins: &[],
+    page_says: Some(include_str!("kugou_sign_in.js")),
+    cookie_origins: &["https://login-user.kugou.com/"],
     signing_out: false,
 };
 /// Kuwo's official dialog and its provider callbacks use the same WebView2 profile.
@@ -158,6 +154,7 @@ pub(crate) fn login_viewport(site: &Site) -> Option<(i32, i32)> {
     match site.home {
         "https://music.163.com/" => Some((584, 480)),
         "https://y.qq.com/" => Some((768, 568)),
+        "https://www.kugou.com/" => Some((490, 432)),
         "https://www.kuwo.cn/" => Some((420, 590)),
         _ => None,
     }
@@ -216,16 +213,6 @@ impl SignInWindow {
     /// Opens `site`'s sign-in in a window on the desktop, in front, in `environment` (that of the service's page
     /// in WestPlay: its profile, so the sign-in is its).
     pub fn open(environment: &ICoreWebView2Environment, site: &'static Site) -> Result<Self, webview::Error> {
-        Self::open_at(environment, site, site.sign_in)
-    }
-
-    /// Opens `site`'s window on `address` rather than its own sign-in page: a service whose way in is a page
-    /// WestPlay's own layer serves (KuGou Music's QR), whose port is known only once the layer runs.
-    pub fn open_at(
-        environment: &ICoreWebView2Environment,
-        site: &'static Site,
-        address: &str,
-    ) -> Result<Self, webview::Error> {
         // SAFETY: no name: this process's own module, loaded as long as it runs.
         let instance = unsafe { GetModuleHandleW(None)? };
         let class = WNDCLASSW {
@@ -268,7 +255,7 @@ impl SignInWindow {
                 None,
             )?
         };
-        match Self::host(environment, window, site, address) {
+        match Self::host(environment, window, site) {
             Ok(this) => Ok(this),
             Err(e) => {
                 // SAFETY: `window` was created above, on this thread, and nothing else holds it.
@@ -280,12 +267,11 @@ impl SignInWindow {
         }
     }
 
-    /// The WebView in `window`: drawn into its visual tree, on the service's sign-in (or on `address`).
+    /// The WebView in `window`: drawn into its visual tree, on the service's sign-in page.
     fn host(
         environment: &ICoreWebView2Environment,
         window: HWND,
         site: &'static Site,
-        address: &str,
     ) -> Result<Self, webview::Error> {
         // The window's own visual tree (the thread has the DispatcherQueue composition needs: the Stage's).
         let compositor = Compositor::new()?;
@@ -426,7 +412,7 @@ impl SignInWindow {
         unsafe {
             fit(window, &this.hosted);
             this.hosted.controller.SetIsVisible(true)?;
-            this.webview.Navigate(&HSTRING::from(address))?;
+            this.webview.Navigate(&HSTRING::from(site.sign_in))?;
             let _ = ShowWindow(window, SW_SHOW);
         }
         this.bring_forward();

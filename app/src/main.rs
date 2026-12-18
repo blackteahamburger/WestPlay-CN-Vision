@@ -325,7 +325,7 @@ fn apple_music_check(accounts: State<Accounts>) {
     accounts.0.apple_music.request(AccountAction::Check);
 }
 
-/// Opens the layer's KuGou QR sign-in window on the desktop.
+/// Opens KuGou's official sign-in dialog on the desktop.
 #[tauri::command]
 fn kugou_sign_in(accounts: State<Accounts>) {
     accounts.0.kugou.request(AccountAction::SignIn);

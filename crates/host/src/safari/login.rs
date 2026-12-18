@@ -20,6 +20,7 @@ pub(crate) enum Service {
     AppleMusic,
     Bilibili,
     QqMusic,
+    Kugou,
     Kuwo,
 }
 
@@ -33,6 +34,7 @@ impl Service {
             Self::AppleMusic => &signin::APPLE_MUSIC,
             Self::Bilibili => &signin::BILIBILI,
             Self::QqMusic => weblogin::Site::QqMusic.sign_in(),
+            Self::Kugou => &signin::KUGOU,
             Self::Kuwo => &signin::KUWO,
         }
     }
@@ -46,6 +48,7 @@ impl Service {
             PageMessage::AppleMusic { command: apple_music::Command::SignIn } => Self::AppleMusic,
             PageMessage::Bilibili { command: bilibili::Command::SignIn } => Self::Bilibili,
             PageMessage::QqMusic { command: qq_music::Command::SignIn } => Self::QqMusic,
+            PageMessage::KugouSignIn => Self::Kugou,
             PageMessage::KuwoSignIn => Self::Kuwo,
             _ => return None,
         })
@@ -59,6 +62,7 @@ impl Service {
             Self::AppleMusic => "music",
             Self::Bilibili => "bilibili",
             Self::QqMusic => "qqMusic",
+            Self::Kugou => "kugou",
             Self::Kuwo => "kuwo",
         }
     }
@@ -211,9 +215,10 @@ impl Login {
         let page = environment.and_then(|env| Page::new(stage, cabin, env, site.page_says));
         let mut pages = Vec::new();
         if let Ok(page) = page {
-            // These two dedicated profiles may still hold cookies after the player signed
+            // These dedicated profiles may still hold cookies after the player signed
             // out or its session expired. Don't resubmit the old session as a new login.
-            let ready = !matches!(service, Service::Kuwo | Service::QqMusic) || page.view.delete_cookies().is_ok();
+            let ready = !matches!(service, Service::Kugou | Service::Kuwo | Service::QqMusic)
+                || page.view.delete_cookies().is_ok();
             if ready && page.view.navigate(site.sign_in).is_ok() {
                 pages.push(page);
             } else {
@@ -396,7 +401,7 @@ impl Login {
             self.dirty = !self.report(cabin);
         }
         let Some(root) = self.pages.first() else { return Outcome::Pending };
-        if matches!(self.service, Service::Kuwo | Service::QqMusic) {
+        if matches!(self.service, Service::Kugou | Service::Kuwo | Service::QqMusic) {
             // The site's callback and its account cookies can arrive in different frames.
             // Never accept a guest session or pass credentials to the cabin UI.
             if finishing || Instant::now() >= self.next_check {
@@ -404,6 +409,9 @@ impl Login {
                 if let Some(cookies) = signin::SignInWindow::cookies_of(root.view.core(), site) {
                     if self.service == Service::QqMusic && weblogin::has_account_cookie(&cookies) {
                         return Outcome::QqSession(cookies);
+                    }
+                    if self.service == Service::Kugou && netease_layer::accept_kugou_session(&cookies) {
+                        return Outcome::SignedIn;
                     }
                     if self.service == Service::Kuwo && netease_layer::accept_kuwo_session(&cookies) {
                         return Outcome::SignedIn;
@@ -444,6 +452,7 @@ mod tests {
             ("spotify", "signUp", Service::SpotifySignUp),
             ("appleMusic", "signIn", Service::AppleMusic),
             ("qqMusic", "signIn", Service::QqMusic),
+            ("kugouSignIn", "signIn", Service::Kugou),
             ("kuwoSignIn", "signIn", Service::Kuwo),
         ] {
             let json = serde_json::json!({"type":kind,"command":{"action":action}});
@@ -452,6 +461,8 @@ mod tests {
             assert!(expected.site().sign_in.starts_with("https://"));
         }
         assert_eq!(Service::requested(&PageMessage::Ready), None);
+        assert_eq!(Service::Kugou.site().sign_in, "https://www.kugou.com/");
+        assert_eq!(Service::Kugou.app(), "kugou");
         assert_eq!(Service::Kuwo.site().sign_in, "https://www.kuwo.cn/");
     }
 

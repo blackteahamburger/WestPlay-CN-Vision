@@ -1481,81 +1481,10 @@
 }
 
 /* The panel sits over the whole app (the words page is one, this is the other). */
-.kg-login {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  display: grid;
-  place-items: center;
-  background: rgb(10 12 18 / 0.5);
-  backdrop-filter: blur(6px);
-}
-
-.kg-login-card {
-  position: relative;
+.kg-favorites-heading {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 16px;
-  width: min(440px, 84%);
-  padding: 28px 28px 22px;
-  border-radius: 18px;
-  background: var(--kg-base);
-  color: var(--kg-text);
-  box-shadow: var(--kg-shadow);
-}
-
-.kg-login-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  color: var(--kg-dim);
-}
-
-.kg-login-close:hover {
-  background: var(--kg-raised);
-  color: var(--kg-text);
-}
-
-.kg-login-title {
-  margin: 0;
-  font-size: var(--kg-type-section);
-  font-weight: 800;
-}
-
-.kg-login-qr {
-  display: grid;
-  place-items: center;
-  width: min(220px, 56%);
-  aspect-ratio: 1;
-  border-radius: 14px;
-  background: #fff;
-  padding: 10px;
-  border: 1px solid var(--kg-line);
-  color: var(--kg-blue);
-  overflow: hidden;
-}
-
-.kg-login-qr img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.kg-login-note {
-  margin: 0;
-  font-size: var(--kg-type-label);
-  color: var(--kg-dim);
-  text-align: center;
-}
-
-.kg-login-note.warn {
-  color: #e0503c;
+  justify-content: space-between;
 }
 
 .kg-login-out {

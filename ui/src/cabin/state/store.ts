@@ -506,6 +506,7 @@ function routeLanes(value: unknown): RouteLane[] | undefined {
 
 /** Live data from the game. */
 export interface LiveState {
+  kugouSignedIn: boolean | null
   telemetry: Telemetry | null
   truck: TruckInfo | null
   gpsReceivers: Record<string, GpsReceiver>
@@ -608,6 +609,7 @@ export interface Nearby {
 }
 
 export const useLive = create<LiveState>()(() => ({
+  kugouSignedIn: null,
   telemetry: null,
   truck: previewTruck(),
   gpsReceivers: {},
@@ -748,6 +750,9 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         if (previous?.electricEnabled !== message.data.electricEnabled) syncPower()
         break
       }
+      case 'kugouAccount':
+        useLive.setState({ kugouSignedIn: message.signedIn })
+        break
       case 'cabinLogin':
         receiveLogin(message.state)
         break

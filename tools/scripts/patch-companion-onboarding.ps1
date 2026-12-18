@@ -66,7 +66,7 @@ $wordNameBefore = 'bilibili:{title:`Bilibili`,sub:`登录后'
 $wordNameAfter = 'bilibili:{title:`哔哩哔哩`,sub:`登录后'
 
 # 5. 账号页「酷狗音乐」一行的词条：现在是占位空串，补中文。
-#    主程序通过 /kugou/login 打开桌面扫码窗口，和酷我一样向面板报告窗口状态。
+#    主程序打开酷狗官网的登录框，和酷我一样向面板报告窗口状态。
 $kugouStepBefore = 'kugou:{name:`酷狗音乐`,app:`kugou`,glow:W.youtube,signIn:()=>k(`kugou_sign_in`),signOut:()=>k(`kugou_sign_out`),signingIn:()=>!1,words:()=>({finishInWindow:``,signingIn:{title:``,text:``}})}'
 $kugouStepAfter = 'kugou:{name:`酷狗音乐`,app:`kugou`,glow:W.youtube,signIn:()=>k(`kugou_sign_in`),signOut:()=>k(`kugou_sign_out`),signingIn:e=>e?.kugouSigningIn??!1,words:()=>({title:`酷狗音乐`,sub:`登录后在卡车屏幕上播放自己的歌单和收藏。`,signIn:`登录`,signOut:`退出登录`,signedIn:`已登录`,notSignedIn:`未登录`,finishInWindow:`请在酷狗音乐窗口中完成登录`,signingIn:{title:`登录`,text:`请扫描酷狗音乐窗口中的二维码`}})}'
 

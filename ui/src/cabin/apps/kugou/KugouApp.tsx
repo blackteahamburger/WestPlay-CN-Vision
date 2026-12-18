@@ -1,4 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { postToHost } from '../../../shared/host'
+import { useLogin } from '../../shell/login'
+import { useLive } from '../../state/store'
 import { TextField } from '../../keyboard/TextField'
 import { useKeyboard } from '../../keyboard/store'
 import { useText } from '../../state/text'
@@ -51,12 +54,6 @@ const WORDS = {
   favoritesEmpty: '收藏里还没有歌单',
   favoritesFailed: '收藏没有取到',
   signIn: '扫码登录',
-  signInTitle: '扫码登录酷狗',
-  signInHint: '用酷狗音乐 App 扫一下这个码',
-  signInScanned: '扫到了，在手机上确认一下',
-  signInExpired: '二维码过期了，换一张',
-  signInRefresh: '换一张',
-  signInDone: '登录成功',
   signOut: '退出登录',
 }
 
@@ -111,6 +108,8 @@ export function KugouApp() {
 function KugouScreen() {
   const text = useText()
   const view = useKuGou((state) => state.view)
+  const signingIn = useLogin((state) => state.state?.app === 'kugou')
+  const signedIn = useLive((state) => state.kugouSignedIn)
   const back = useKuGou((state) => state.back)
   const [query, setQuery] = useState('')
   const typing = useKeyboard((state) => state.field?.id === FIELD)
@@ -120,8 +119,10 @@ function KugouScreen() {
   useEffect(() => followLayer(), [])
   useEffect(() => {
     void useKuGou.getState().loadHome()
-    void useKuGou.getState().loadAccount()
   }, [])
+  useEffect(() => {
+    if (!signingIn) void useKuGou.getState().loadAccount()
+  }, [signingIn, signedIn])
 
   const go = (to: 'home' | 'ranks' | 'singers' | 'recent' | 'audiobooks' | 'favorites') => {
     stopTyping()
@@ -211,7 +212,6 @@ function KugouScreen() {
         <PlayerBar aside={typing} />
         <BlockedNote />
       </div>
-      <LoginPanel />
       <NowPlayingView />
     </section>
   )
@@ -241,7 +241,6 @@ function tabOn(view: ReturnType<typeof useKuGou.getState>['view'], to: 'home' | 
 /** The top right's own: 扫码登录 when nobody is, and who it is when someone is. */
 function AccountButton() {
   const account = useKuGou((state) => state.account)
-  const login = useKuGou((state) => state.login)
   if (account.signedIn) {
     return (
       <button type="button" className="kg-account on" onClick={() => void useKuGou.getState().openFavorites()}>
@@ -253,68 +252,15 @@ function AccountButton() {
     )
   }
   return (
-    <button
-      type="button"
-      className={login.open ? 'kg-account qr on' : 'kg-account qr'}
-      onClick={() => void useKuGou.getState().startLogin()}
-    >
+    <button type="button" className="kg-account qr" onClick={signIn}>
       <QrGlyph />
       <span className="kg-account-name">{WORDS.signIn}</span>
     </button>
   )
 }
 
-/**
- * The sign-in panel: KuGou's own QR (the picture the layer asked for), polled while it is open — 1 waiting,
- * 2 scanned, 4 signed in, 0 expired. A signed-in account is kept by the layer, so it survives a restart.
- */
-function LoginPanel() {
-  const login = useKuGou((state) => state.login)
-  const account = useKuGou((state) => state.account)
-
-  useEffect(() => {
-    if (!login.open || login.status === 0 || login.status === 4) return
-    const timer = window.setInterval(() => void useKuGou.getState().checkLogin(), 2000)
-    return () => window.clearInterval(timer)
-  }, [login.open, login.status, login.key])
-
-  if (!login.open) return null
-  const note =
-    login.status === 4
-      ? WORDS.signInDone
-      : login.status === 2
-        ? WORDS.signInScanned
-        : login.status === 0
-          ? WORDS.signInExpired
-          : WORDS.signInHint
-  return (
-    <div className="kg-login" role="dialog" aria-label={WORDS.signInTitle} onClick={() => useKuGou.getState().closeLogin()}>
-      <div className="kg-login-card" onClick={(event) => event.stopPropagation()}>
-        <button type="button" className="kg-login-close" aria-label="关闭" onClick={() => useKuGou.getState().closeLogin()}>
-          <CloseGlyph />
-        </button>
-        <h2 className="kg-login-title">{WORDS.signInTitle}</h2>
-        {login.image && login.status !== 4 ? (
-          <span className="kg-login-qr">
-            <img src={login.image} alt="" draggable={false} />
-          </span>
-        ) : (
-          <span className="kg-login-qr blank">{login.busy ? <span className="kg-spin" /> : <QrGlyph />}</span>
-        )}
-        <p className={login.status === 0 ? 'kg-login-note warn' : 'kg-login-note'}>{account.signedIn ? `${WORDS.signInDone}：${account.nickname || account.userId}` : note}</p>
-        {(login.status === 0 || account.signedIn) && (
-          <button type="button" className="kg-more wide" onClick={() => void useKuGou.getState().startLogin()}>
-            {WORDS.signInRefresh}
-          </button>
-        )}
-        {account.signedIn && (
-          <button type="button" className="kg-login-out" onClick={() => void useKuGou.getState().signOutAccount()}>
-            {WORDS.signOut}
-          </button>
-        )}
-      </div>
-    </div>
-  )
+function signIn() {
+  postToHost({ type: 'kugouSignIn' })
 }
 
 // --- the rail ----------------------------------------------------------------------------------
@@ -478,16 +424,26 @@ function FavoritesPage() {
   const note = useKuGou((state) => state.favoritesNote)
   const loading = useKuGou((state) => state.loading)
   const account = useKuGou((state) => state.account)
+  const heading = (
+    <div className="kg-favorites-heading">
+      <h1 className="kg-title">{WORDS.favorites}</h1>
+      {account.signedIn && (
+        <button type="button" className="kg-login-out" onClick={() => void useKuGou.getState().signOutAccount()}>
+          {WORDS.signOut}
+        </button>
+      )}
+    </div>
+  )
   if (!account.signedIn || note === 'signin') {
     return (
       <div className="kg-page">
-        <h1 className="kg-title">{WORDS.favorites}</h1>
+        {heading}
         <div className="kg-gate">
           <span className="kg-gate-mark">
             <QrGlyph />
           </span>
           <p>{WORDS.favoritesNote}</p>
-          <button type="button" className="kg-play-all" onClick={() => void useKuGou.getState().startLogin()}>
+          <button type="button" className="kg-play-all" onClick={signIn}>
             {WORDS.signIn}
           </button>
         </div>
@@ -497,7 +453,7 @@ function FavoritesPage() {
   if (loading && favorites.length === 0) {
     return (
       <div className="kg-page">
-        <h1 className="kg-title">{WORDS.favorites}</h1>
+        {heading}
         <Loading failed="" onRetry={() => void useKuGou.getState().openFavorites()} />
       </div>
     )
@@ -505,14 +461,14 @@ function FavoritesPage() {
   if (favorites.length === 0) {
     return (
       <div className="kg-page">
-        <h1 className="kg-title">{WORDS.favorites}</h1>
+        {heading}
         <p className="kg-note">{note === 'layer' ? WORDS.favoritesFailed : WORDS.favoritesEmpty}</p>
       </div>
     )
   }
   return (
     <div className="kg-page">
-      <h1 className="kg-title">{WORDS.favorites}</h1>
+      {heading}
       <div className="kg-grid">
         {favorites.map((pick) => (
           <PlaylistCard key={pick.id} pick={pick} />
