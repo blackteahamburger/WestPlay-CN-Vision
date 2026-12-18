@@ -44,6 +44,7 @@ import {
   setStableVolume,
   setVoiceBoost,
   setVolume,
+  signIn,
   stopVideo,
   toggleMute,
   useActiveVideo,
@@ -87,6 +88,7 @@ function OpenPlayer() {
   const current = useActiveVideo((store) => store.current)
   const state = useActiveVideo((store) => store.state)
   const upNext = useActiveVideo((store) => store.upNext)
+  const signingIn = useActiveVideo((store) => store.signingIn)
   const playlist = useActiveVideo((store) => store.queue)
   const coming = comingUp({ queue: playlist, upNext, current })
   const [controls, setControls] = useState(true)
@@ -251,7 +253,8 @@ function OpenPlayer() {
   }, [ended, current])
 
   if (!current) return null
-  const cover = started !== current.video
+  const loginRequired = !bilibili && mine && state.loginRequired
+  const cover = loginRequired || started !== current.video
   if (bilibili) {
     const previous = previousVideo()
     const quality = mine && state?.qualityLabel ? biliQuality(state.qualityLabel) : '自动'
@@ -467,10 +470,16 @@ function OpenPlayer() {
       {cover && (
         <div className="yt-cover">
           {current.thumbnail && <img referrerPolicy="no-referrer" src={current.thumbnail} alt="" />}
-          <div className="yt-spinner large" role="progressbar" />
+          {loginRequired ? (
+            <button type="button" className="yt-sign-in" onClick={signIn} disabled={signingIn}>
+              {signingIn ? text.youtube.finishOnPc : `${text.youtube.signIn} YouTube`}
+            </button>
+          ) : (
+            <div className="yt-spinner large" role="progressbar" />
+          )}
         </div>
       )}
-      {buffering && <div className="yt-spinner large floating" role="progressbar" />}
+      {!loginRequired && buffering && <div className="yt-spinner large floating" role="progressbar" />}
       {skip && (
         <div key={skip.at} className={`yt-skip ${skip.side}`} aria-live="polite">
           <span className="yt-skip-arrows" aria-hidden="true">

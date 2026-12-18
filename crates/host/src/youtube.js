@@ -540,10 +540,8 @@
         case 'suggest': {
           const query = encodeURIComponent(command.query)
           const hl = language ? `&hl=${encodeURIComponent(language)}` : ''
-          const response = await fetch(
-            `https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt${hl}&q=${query}`,
-            { credentials: 'include' },
-          )
+          // The suggestions subdomain doesn't allow cross-origin reads. Ask the page's own endpoint in UTF-8.
+          const response = await fetch(`/complete/search?client=youtube&ds=yt&ie=utf-8&oe=utf-8${hl}&q=${query}`)
           // `window.google.ac.h([query, [[suggestion, …], …], …])`
           const body = await response.text()
           const list = parse(body.slice(body.indexOf('(') + 1, body.lastIndexOf(')')))
@@ -589,7 +587,8 @@
       .map((t) => ({ track: t.vssId, language: t.languageCode ?? '', auto: t.kind === 'asr', name: text(t.name) }))
       .filter((t) => t.track && t.name)
   const wantedTrack = (video, tracks) => {
-    if (picked.video === video) return picked.track
+    // A saved language can have only automatic captions on this video. Prefer the exact track when it exists.
+    if (picked.video === video && tracks.some((t) => t.track === picked.track)) return picked.track
     if (!captionLanguage) return null
     const base = (code) => code.split('-')[0]
     const same = tracks.filter((t) => t.language === captionLanguage)
@@ -652,6 +651,7 @@
 
   // Commands that came before they could be carried out, in order.
   const waiting = []
+  let requestedVideo = null
   // No quality held to: YouTube picks it by the player's size (the screen's) and the connection, as in a
   // browser (held to 720p, a slow connection could only stall).
   const run = (command) => {
@@ -721,6 +721,7 @@
     }
     const p = player()
     if (command.action === 'load') {
+      requestedVideo = command.video
       if (p) {
         p.loadVideoById({ videoId: command.video, startSeconds: command.start ?? 0 })
         setTimeout(() => p.playVideo(), 300)
@@ -833,8 +834,10 @@
     cab.tick()
     const state = p.getPlayerState()
     const data = p.getVideoData?.() ?? {}
-    // Nothing to tell before the player has a video.
-    if (!data.video_id) return
+    // YouTube can require sign-in before it provides video data. Tie that prompt to the requested video.
+    const loginRequired = state !== 1 && p.getPlayerResponse?.()?.playabilityStatus?.status === 'LOGIN_REQUIRED'
+    const video = data.video_id || (loginRequired && (requestedVideo || new URLSearchParams(location.search).get('v')))
+    if (!video) return
     if (state === 1) played = data.video_id
     // YouTube's warning standing in for the video (it came with YouTube's own move to it, asked before this
     // page could say continue): asked for again, once a video, this time saying so (the request's
@@ -895,7 +898,8 @@
       if ((p.getVoiceBoostState?.() ?? 0) !== 0) voiceBoost = !!p.getVoiceBoostUserPreference?.()
     } catch {}
     const report = {
-      video: data.video_id ?? null,
+      video,
+      loginRequired: loginRequired || undefined,
       title: data.title ?? '',
       author: data.author ?? '',
       live: !!data.isLive,

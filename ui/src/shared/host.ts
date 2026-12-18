@@ -1295,6 +1295,7 @@ export interface YouTubeState {
   duration: number
   volume: number
   ad: boolean
+  loginRequired?: boolean
   /** The video's captions (YouTube's id for each: `.en`, `a.en` automatic) and the one shown (`null`: none). */
   captions: { track: string; name: string }[]
   caption: string | null

@@ -230,6 +230,8 @@ pub struct State {
     pub duration: f64,
     pub volume: f64,
     pub ad: bool,
+    #[serde(default, rename = "loginRequired", skip_serializing_if = "Option::is_none")]
+    pub login_required: Option<bool>,
     /// The video's captions, and the one shown (`None`: none).
     #[serde(default)]
     pub captions: Vec<CaptionTrack>,
@@ -1107,6 +1109,17 @@ mod tests {
     }
 
     #[test]
+    fn tells_the_cab_when_a_video_requires_sign_in() {
+        let message = r#"{"video":"dQw4w9WgXcQ","title":"","author":"","live":false,"state":5,"time":0,
+            "duration":0,"volume":0,"ad":false,"loginRequired":true,"diag":{"playability":"LOGIN_REQUIRED"}}"#;
+        let Some(Report::State(state)) = read_report(message) else { panic!("a state") };
+        let sent: serde_json::Value = serde_json::from_str(&state_message(Some(&state))).unwrap();
+        assert_eq!(sent["state"]["video"], "dQw4w9WgXcQ");
+        assert_eq!(sent["state"]["loginRequired"], true);
+        assert!(sent["state"].get("diag").is_none());
+    }
+
+    #[test]
     fn passes_on_only_real_channels_and_their_youtube_pictures() {
         let message = r#"{"answer":9,"channels":[
             {"channel":"UCSJ4gkVC6NrvII8umztf0Ow","name":"Lofi Girl","avatar":"https://yt3.googleusercontent.com/a","banner":"https://evil.example/b.png","handle":"@LofiGirl","subscribers":"15.8M subscribers","videos":"468 videos","extra":"x"},
@@ -1359,13 +1372,13 @@ mod tests {
             })
             .unwrap();
         youtube.command(&Command::Channel { id: 6, channel: "UCSJ4gkVC6NrvII8umztf0Ow".into(), more: None }).unwrap();
-        youtube
-            .command(&Command::Search { id: 7, query: "lofi hip hop playlist".into(), more: None, filter: None })
-            .unwrap();
+        // Compare the same search with and without the playlist filter. Lofi results can be all videos and mixes.
+        let query = "ets2 music";
+        youtube.command(&Command::Search { id: 7, query: query.into(), more: None, filter: None }).unwrap();
         youtube
             .command(&Command::Search {
                 id: 8,
-                query: "ets2 music".into(),
+                query: query.into(),
                 more: None,
                 filter: Some(SearchFilter::Playlists),
             })
