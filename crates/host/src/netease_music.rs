@@ -53,27 +53,31 @@ impl Netease {
     }
 }
 
-/// Asks the layer to forget its account.
-///
-/// The cookie lives on the layer's disk, so this is the layer's call to make; the page's own request comes
-/// here to make sure it happens even if the page's own `fetch` was refused.
-pub fn sign_out(port: u16) -> bool {
-    use std::io::{Read, Write};
-    use std::net::{SocketAddr, TcpStream};
-    use std::time::Duration;
-
-    let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(300)) else {
-        return false;
-    };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(900)));
-    let request = b"POST /api/signout HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
-    if stream.write_all(request).is_err() {
-        return false;
+/// Clear only NetEase's WebView2 profile. An inactive sign-in page needs no navigation or visible window.
+pub fn forget_profile(
+    stage: &crate::webview::Stage,
+    data_dir: &std::path::Path,
+    app: Option<&crate::webapp::WebApp>,
+) -> Result<(), crate::webview::Error> {
+    let site = crate::webapp::Site::Netease;
+    if let Some(app) = app.filter(|app| app.site() == site) {
+        app.view().delete_cookies()?;
+        app.command(&crate::webapp::Command::Reload)?;
+    } else {
+        let profile = data_dir.join(site.profile());
+        if profile.is_dir() {
+            crate::webview::OffscreenWebView::new(stage, 1, 1, &profile)?.delete_cookies()?;
+        }
     }
-    let mut answer = String::new();
-    let _ = stream.read_to_string(&mut answer);
-    let worked = answer.contains("\"ok\"");
+    Ok(())
+}
+
+/// The service owns the account used for playback. Only a positive reply confirms sign-out.
+pub fn sign_out(port: u16) -> bool {
+    let worked = crate::netease_layer::post_signout(port)
+        .ok()
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+        .is_some_and(|answer| answer["ok"] == true);
     crate::log!("[netease] sign-out asked of the layer: {}", if worked { "done" } else { "refused" });
     worked
 }

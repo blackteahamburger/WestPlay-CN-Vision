@@ -465,9 +465,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(_answer_health())
             if path == "/api/signout":
                 with _lock:
-                    _state["cookie"] = ""
-                    _state["nickname"] = ""
-                    _state["userId"] = 0
+                    signed_out = {"cookie": "", "nickname": "", "userId": 0}
+                    # The next launch must see the sign-out even if WestPlay closes immediately.
+                    if self.server.save_account is not None:
+                        self.server.save_account(signed_out)
+                    _state.update(signed_out)
+                _forget_liked()
                 return self._send({"ok": True})
 
             # KuGou Music, in this same layer (`kugou.py`): the app's own routes, the same shapes.
@@ -862,9 +865,10 @@ def _signin_poll(client: Client, key: str) -> dict:
     return {"state": "waiting", "code": code}
 
 
-def serve(port: int) -> ThreadingHTTPServer:
+def serve(port: int, save_account=None) -> ThreadingHTTPServer:
     """A server on `port`, its request loop already running on a thread of its own."""
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.save_account = save_account
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, name="netease-layer", daemon=True).start()
     return server

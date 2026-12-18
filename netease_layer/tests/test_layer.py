@@ -14,9 +14,47 @@ import tempfile
 import unittest
 from contextlib import closing
 from http.client import HTTPConnection
+from pathlib import Path
 from threading import Timer
 
-from netease_layer import api, crypto, server
+from netease_layer import __main__, api, crypto, server
+
+
+class SignOutTests(unittest.TestCase):
+    def test_sign_out_is_persistent_before_the_next_save_interval(self):
+        with tempfile.TemporaryDirectory() as state:
+            path = Path(state) / __main__.STATE_FILE
+            account = {"cookie": "MUSIC_U=test", "nickname": "fixture", "userId": 1}
+            path.write_text(json.dumps(account), encoding="utf-8")
+            with subprocess.Popen(
+                [sys.executable, "-B", "-m", "netease_layer", "--port", "0", "--state", state],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            ) as layer:
+                timeout = Timer(20, layer.kill)
+                timeout.start()
+                try:
+                    port = json.loads(layer.stdout.readline())["port"]
+                    for method, route, expected in (
+                        ("GET", "/api/health", {"signedIn": True}),
+                        ("POST", "/api/signout", {"ok": True}),
+                        ("GET", "/api/health", {"signedIn": False}),
+                    ):
+                        with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+                            connection.request(method, route)
+                            reply = json.loads(connection.getresponse().read())
+                            for key, value in expected.items():
+                                self.assertEqual(reply[key], value)
+                    self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"cookie": "", "nickname": "", "userId": 0})
+                finally:
+                    layer.stdin.close()
+                    try:
+                        layer.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        layer.kill()
+                        raise
+                    finally:
+                        timeout.cancel()
 
 
 class BundledServiceTests(unittest.TestCase):

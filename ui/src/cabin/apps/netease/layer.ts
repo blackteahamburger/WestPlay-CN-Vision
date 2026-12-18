@@ -275,10 +275,12 @@ export function signOut(): Promise<{ ok: boolean }> {
  * with the port, or `null` when the layer isn't running; a page outside the host has no one to ask, and keeps
  * [`DEFAULT_PORT`]. Returns the unsubscribe function.
  */
-export function followLayerPort(): () => void {
+export function followLayerPort(accountChanged?: (signedIn: boolean) => void): () => void {
   if (!isInHost()) return () => {}
   const stop = subscribeHostMessages((message) => {
-    if (message.type === 'netease') setLayerPort(message.port)
+    if (message.type !== 'netease') return
+    setLayerPort(message.port)
+    if (message.port !== null) accountChanged?.(message.signedIn)
   })
   askPort()
   return stop

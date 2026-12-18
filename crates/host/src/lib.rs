@@ -1115,16 +1115,20 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     let _ = start_qq_music(&mut qq_music, &stage, &config);
                 }
             }
-            // Signed out of NetEase Cloud Music: its layer forgets the account too, or the cab
-            // went on playing as the account the player just left.
+            // The desktop and the cabin share NetEase's local account. Clear its browser session too.
             if done == weblogin::Done::SignedOut && which == weblogin::Site::Netease {
                 if let Some(port) = netease_layer::PORTS
                     .iter()
                     .copied()
                     .find(|&port| netease_layer::health(port).is_some())
                 {
-                    let cleared = netease_layer::post_signout(port);
-                    log!("[netease] signed out: its layer forgot the account ({cleared:?})");
+                    if netease_music::sign_out(port) {
+                        netease.started(port);
+                        let _ = webview.post_json(&netease.message());
+                    }
+                }
+                if let Err(error) = netease_music::forget_profile(&stage, &config.data_dir, webapp.as_ref()) {
+                    log!("[netease] could not clear its sign-in profile: {error}");
                 }
             }
             // NetEase Cloud Music's layer: its sign-in window's cookie goes to the layer, which
@@ -1142,8 +1146,12 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                         .copied()
                         .find(|&port| netease_layer::health(port).is_some())
                 {
-                    let posted = netease_layer::post_cookie(port, &cookies);
-                    log!("[netease] cookie posted: {posted:?}");
+                    let posted = netease_layer::post_cookie(port, &cookies).is_ok();
+                    if posted {
+                        netease.started(port);
+                        let _ = webview.post_json(&netease.message());
+                    }
+                    log!("[netease] session sent: {posted}");
                 }
             }
             // QQ Music's own player: its sign-in window's cookies go to its hidden page, which
