@@ -72,12 +72,6 @@ export function CabinApp() {
   const session = useCabin((state) => state.screenSession)
   const pluginActive = usePlugins(state => state.active)
   const phase = useCabin((state) => state.power.phase)
-  // The false mode (Settings › Display & Performance): a class on <html>, so the stylesheet
-  // (false.css) gives up the map's 3D buildings and other effects to run lighter.
-  useEffect(() => {
-    document.documentElement.classList.toggle('false', false)
-  }, [false])
-
   useEffect(() => connectHost(), [])
   // YouTube, Spotify, Apple Music, YouTube Music and Player pause with the game (its menu, tabbing out) and play
   // on after.

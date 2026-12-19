@@ -50,6 +50,10 @@ impl SetupStore {
     pub fn game(&self) -> Arc<SetUpGame> {
         self.0.game.clone()
     }
+
+    pub fn finished(&self) -> bool {
+        self.0.record().finished
+    }
 }
 
 impl Inner {

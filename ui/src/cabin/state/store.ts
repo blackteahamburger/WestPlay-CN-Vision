@@ -73,7 +73,7 @@ import { useKeyboard } from '../keyboard/store'
 import { receiveMapFolder } from '../maps/mapData'
 import { receiveDetours, receiveFollowed, receiveRouteAnswer, receiveRoutes } from '../maps/routeChange'
 import { type CoachAnchor, type Point, restLine, type RouteNode, routeSpans } from '../maps/route'
-import { DEFAULT_WALLPAPER_ID } from '../wallpapers'
+import { BUILT_IN_WALLPAPERS, DEFAULT_WALLPAPER_ID } from '../wallpapers'
 import { settingsShown } from './wallpaperRotation'
 import { useSettings } from '../apps/settings/settings'
 import type { Appearance, AppearanceMode } from './appearance'
@@ -398,6 +398,7 @@ export const useCabin = create<CabinState>()(
       powerEvent: (event) =>
         set((state) => {
           const next = power(state.power, event)
+          if (next === state.power) return state
           return event.type === 'electrics' && !event.on ? { power: next, ...freshScreen(state) } : { power: next }
         }),
       truckScreen: false,
@@ -702,6 +703,23 @@ export function connectHost(now: () => number = () => performance.now()): () => 
 }
 
 function receiveHostMessage(now: () => number): (message: HostMessage) => void {
+  // Settings and the image list arrive independently. An old local choice migrates once on startup.
+  let receivedSettings = false
+  let receivedLooks = false
+  let migrateWallpaper = false
+  function syncWallpaper() {
+    if (!receivedSettings || !receivedLooks) return
+    const id = useCabin.getState().wallpaperId
+    const migrate = migrateWallpaper && id !== DEFAULT_WALLPAPER_ID
+    migrateWallpaper = false
+    if (migrate && ![...BUILT_IN_WALLPAPERS, ...useLooks.getState().custom.wallpapers].some((item) => item.id === id)) {
+      useCabin.setState({ wallpaperId: DEFAULT_WALLPAPER_ID })
+    }
+    // Rotation posts its own choice. Never post the previous id over it.
+    settingsShown()
+    if (migrate && useCabin.getState().wallpaperId === id) postToHost({ type: 'wallpaper', id })
+  }
+
   // Older hosts supply only the model. A blank SDK update can occur in the
   // same cab, so retain the last known identity through that gap.
   let lastModel = ''
@@ -886,11 +904,15 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         cabin.setRefreshRate(isRefreshRate(message.refreshRate) ? message.refreshRate : DEFAULT_REFRESH_RATE)
         // An older host sends none: the cluster is the game's own.
         cabin.setCluster(message.cluster === true)
-        if (message.wallpaper) useCabin.setState({ wallpaperId: message.wallpaper })
-        // Chosen here before WestPlay kept it with its settings: kept now.
-        else if (cabin.wallpaperId !== DEFAULT_WALLPAPER_ID) postToHost({ type: 'wallpaper', id: cabin.wallpaperId })
-        // The page's first settings: the start's own power-up, a new wallpaper (state/wallpaperRotation.ts).
-        settingsShown()
+        // A later null clears the choice. Omitted fields leave the current wallpaper alone.
+        if (!receivedSettings && !message.wallpaper) {
+          migrateWallpaper = true
+        } else if (message.wallpaper !== undefined) {
+          migrateWallpaper = false
+          useCabin.setState({ wallpaperId: message.wallpaper ?? DEFAULT_WALLPAPER_ID })
+        }
+        receivedSettings = true
+        syncWallpaper()
         useCabin.setState({
           equalizer: toEqualizer(message.equalizer),
           equalizerCustom: message.equalizerCustom === true,
@@ -914,6 +936,8 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         break
       case 'customize':
         useLooks.setState({ custom: { wallpapers: message.wallpapers, iconSets: message.iconSets } })
+        receivedLooks = true
+        syncWallpaper()
         break
       case 'westplay':
         useCabin.getState().setTruckScreen(!message.open)

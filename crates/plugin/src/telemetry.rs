@@ -176,7 +176,7 @@ const CHANNELS: &[(&str, u32, Field)] = &[
     // screens. A channel the running game hasn't got fails to register (logged) and stays 0.
     ("truck.wear.engine", SCS_VALUE_TYPE_FLOAT, Field::WearEngine),
     ("truck.wear.transmission", SCS_VALUE_TYPE_FLOAT, Field::WearTransmission),
-    ("truck.wear.cab", SCS_VALUE_TYPE_FLOAT, Field::WearCab),
+    ("truck.wear.cabin", SCS_VALUE_TYPE_FLOAT, Field::WearCab),
     ("truck.wear.chassis", SCS_VALUE_TYPE_FLOAT, Field::WearChassis),
     ("truck.wear.wheels", SCS_VALUE_TYPE_FLOAT, Field::WearWheels),
     ("trailer.connected", SCS_VALUE_TYPE_BOOL, Field::TrailerConnected),

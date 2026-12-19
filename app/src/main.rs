@@ -3,6 +3,7 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod companion_window;
 mod customize;
 mod maps;
 mod plugins;
@@ -54,8 +55,7 @@ struct SettingsStore {
     shared: Arc<SharedSettings>,
 }
 
-/// The companion window starts hidden and shows once its page has drawn its first screen
-/// (`companion_ready`), so it never shows blank while the page loads; after this long it shows anyway.
+/// Apply the startup preference after this long even if the page never signals readiness.
 const SHOW_ANYWAY: Duration = Duration::from_secs(8);
 
 /// The companion's size in CSS pixels: what `tauri.conf.json` asks for, and the box its page lays itself
@@ -127,11 +127,6 @@ struct TrayWordsInner {
     quit: tauri::menu::MenuItem<tauri::Wry>,
 }
 
-/// The player sent the window to the tray: it stays hidden until the tray asks for it, whatever
-/// the page says about being ready (a game starting makes the companion load its setup again, and
-/// `companion_ready` would bring the window back to the front — owner 2026-11-14).
-static HIDDEN_BY_USER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 /// The Setup's page has drawn its first screen (`companion_ready`).
 ///
 /// 2026-12-11: the main window came up see-through (the window is transparent and the page never
@@ -167,20 +162,14 @@ fn preview_alive() {
     PREVIEW_BEAT.store(now, std::sync::atomic::Ordering::Release);
 }
 
-/// The companion's page has drawn its first screen: the window shows.
+/// A page reload must not bring the window back from the tray or taskbar.
 #[tauri::command]
 fn companion_ready(window: WebviewWindow) {
     COMPANION_READY.store(true, std::sync::atomic::Ordering::Release);
-    if HIDDEN_BY_USER.load(std::sync::atomic::Ordering::Acquire) {
-        return;
+    if !window.is_minimized().unwrap_or(false) {
+        fit_companion(&window);
     }
-    // 页面画好了再核一次尺寸和缩放：窗口重载（换车、重启页面）之后量到的视口才是这一份的。
-    fit_companion(&window);
-    if !window.is_visible().unwrap_or(false) {
-        westplay_host::startup::mark("app: window shown");
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    companion_window::start(&window);
 }
 
 /// Whether the companion's window is the one in front. Windows' word: the page's own `document.hasFocus()` says
@@ -194,14 +183,16 @@ fn window_in_front(window: WebviewWindow) -> bool {
 /// `decorations:false`）。
 #[tauri::command]
 fn window_minimise(window: WebviewWindow) {
-    let _ = window.minimize();
+    if companion_window::use_tray(window.app_handle()) {
+        let _ = window.hide();
+    } else {
+        let _ = window.minimize();
+    }
 }
 
-/// 页面自绘标题栏的关闭按钮：和 Windows 的关闭一样，收进托盘（`on_window_event` 里的
-/// `CloseRequested` 负责真正的隐藏），托盘菜单才是退出。
+/// The custom title bar and Windows both use the same CloseRequested handler.
 #[tauri::command]
 fn window_close(window: WebviewWindow) {
-    westplay_host::log!("[quit] the window's close button: hidden to the tray");
     let _ = window.close();
 }
 
@@ -763,23 +754,40 @@ fn main() {
                     westplay_host::window_corner::apply(hwnd.0 as isize, *scale_factor);
                 }
             }
-            if let tauri::WindowEvent::Resized(_) = event {
+            if let tauri::WindowEvent::Resized(size) = event {
+                // Windows can minimise the window from the taskbar, bypassing our title bar.
+                if window.label() == "main"
+                    && size.width == 0
+                    && size.height == 0
+                    && window.is_minimized().unwrap_or(false)
+                    && companion_window::use_tray(window.app_handle())
+                {
+                    let _ = window.hide();
+                    return;
+                }
                 if let Ok(hwnd) = window.hwnd() {
                     let scale = window.scale_factor().unwrap_or(1.0);
                     westplay_host::window_corner::apply(hwnd.0 as isize, scale);
                 }
             }
-            // The close button puts WestPlay in the tray instead of ending it: it keeps playing, and
-            // the tray's menu is where it really quits.
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            // With the tray option off, a normal close reaches RunEvent::Exit and stops the host.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+                && companion_window::use_tray(window.app_handle())
+            {
                 api.prevent_close();
-                HIDDEN_BY_USER.store(true, std::sync::atomic::Ordering::Release);
                 let _ = window.hide();
                 westplay_host::log!("[quit] the window's close: hidden to the tray");
             }
         })
         .setup(move |app| {
             westplay_host::startup::mark("app: window set up");
+            let config_dir = app.path().app_config_dir()?;
+            let file = SettingsFile::in_dir(&config_dir);
+            let shared = Arc::new(SharedSettings::new(file.load()));
+            let setup = SetupStore::load(&config_dir, app.handle());
+            app.manage(companion_window::Launch::new(setup.finished(), shared.get().window));
+            app.manage(SettingsStore { file, shared: shared.clone() });
     // 无边框 + 透明之后，窗口本身还是矩形，四角透出来的是桌面。把它裁成圆角矩形（半径和
     // UI 的 --screen-radius 对齐，见 crates/host/src/window_corner.rs）。
     // 先按逻辑像素把窗口摆对（高 DPI 下配置里的 900x600 会落成物理像素，页面视口被压成 600x400，
@@ -834,14 +842,7 @@ fn main() {
                     .menu(&menu)
                     .show_menu_on_left_click(false)
                     .on_menu_event(|app, event| match event.id.as_ref() {
-                        "show" => {
-                            if let Some(window) = app.get_webview_window("main") {
-                                HIDDEN_BY_USER.store(false, std::sync::atomic::Ordering::Release);
-                                let _ = window.show();
-                                let _ = window.unminimize();
-                                let _ = window.set_focus();
-                            }
-                        }
+                        "show" => companion_window::restore(app),
                         "quit" => {
                             westplay_host::log!("[quit] the tray says WestPlay quits");
                             app.exit(0);
@@ -852,13 +853,7 @@ fn main() {
                         if let TrayIconEvent::Click { button, .. } = event
                             && button == tauri::tray::MouseButton::Left
                         {
-                            let app = tray.app_handle();
-                            if let Some(window) = app.get_webview_window("main") {
-                                HIDDEN_BY_USER.store(false, std::sync::atomic::Ordering::Release);
-                                let _ = window.show();
-                                let _ = window.unminimize();
-                                let _ = window.set_focus();
-                            }
+                            companion_window::restore(tray.app_handle());
                         }
                     })
                     .build(app)?;
@@ -866,7 +861,7 @@ fn main() {
             }
             // 2026-12-11：主窗口那次透明，`window set up` 之后日志里什么都没有，分不清「页面没加载」和
             // 「加载了但没回调」。每秒问一次窗口的地址，页面到底走到哪一步就写在日志里了。
-            // A page that never says it's ready (it failed to load) still shows, rather than nothing at all.
+            // The same startup choice applies when a page fails to load.
             // 再等十秒还不吭声，就把它自己的地址再走一遍——页面没进来时这一下能把它捞回来。
             if let Some(window) = app.get_webview_window("main") {
                 let handle = app.handle().clone();
@@ -883,12 +878,8 @@ fn main() {
                             last = url;
                         }
                     }
-                    if !HIDDEN_BY_USER.load(std::sync::atomic::Ordering::Acquire)
-                        && !window.is_visible().unwrap_or(true)
-                    {
-                        westplay_host::startup::mark("app: window shown without its page ready");
-                        let _ = window.show();
-                    }
+                    let fallback = window.clone();
+                    let _ = handle.run_on_main_thread(move || companion_window::start(&fallback));
                     std::thread::sleep(std::time::Duration::from_secs(10));
                     if !COMPANION_READY.load(std::sync::atomic::Ordering::Acquire) {
                         westplay_host::startup::mark("app: the page says nothing, its own address again");
@@ -896,10 +887,6 @@ fn main() {
                     }
                 });
             }
-            let config_dir = app.path().app_config_dir()?;
-            let file = SettingsFile::in_dir(&config_dir);
-            let shared = Arc::new(SharedSettings::new(file.load()));
-            let setup = SetupStore::load(&config_dir, app.handle());
             setup::watch_installed_mods(&setup);
             let customize = customize::Customize {
                 dir: app.path().app_local_data_dir()?.join(westplay_host::customize::FOLDER),
@@ -909,12 +896,11 @@ fn main() {
                 app.handle(),
                 open_request.clone(),
                 accounts.clone(),
-                shared.clone(),
+                shared,
                 setup.game(),
                 Looks { config_dir: config_dir.clone(), customize_changed: customize.changed.clone() },
             )?;
             app.manage(customize);
-            app.manage(SettingsStore { file, shared });
             app.manage(setup);
             app.manage(std::sync::Mutex::new(host));
             update::watch(app.handle());
