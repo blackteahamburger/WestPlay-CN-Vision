@@ -79,14 +79,13 @@ export function nameOf(place: Destination, generic: string): string {
   return place.localized ?? place.name ?? generic
 }
 
-/** Text folded for matching: lower case, accents off, the Turkish dotted and dotless i alike, and hiragana as
- * katakana (the Japanese keyboard types hiragana; the game names places in katakana: ぱり finds パリ). */
+/** Fold case and accents across scripts and match hiragana input against katakana place names. */
 export function fold(text: string): string {
   return text
-    .toLocaleLowerCase('tr')
+    .toUpperCase()
+    .toLowerCase()
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
-    .replace(/ı/g, 'i')
     .replace(/[ぁ-ゖ]/g, (kana) => String.fromCharCode(kana.charCodeAt(0) + 0x60))
 }
 

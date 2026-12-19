@@ -1,10 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { isInHost, type WebAppSite } from '../../../shared/host'
-import { keyboardLanguage } from '../../keyboard/layouts'
 import { useKeyboard } from '../../keyboard/store'
 import { whenTransitionEnds } from '../../state/launch'
 import { useCabin, useLive } from '../../state/store'
-import { useLanguage, useText } from '../../state/text'
+import { useText } from '../../state/text'
 import { reversing } from '../../reverse/reverse'
 import { followArea } from '../youtube/youtube'
 import { APP_OF_SITE, command, floatingTop, useWebApp, useWebAppCover, webAppField } from './webapp'
@@ -71,12 +70,11 @@ export function WebApp({ site }: { site: WebAppSite }) {
   // which types them into the page (the field there is the site's own: its caret, its own suggestions).
   const typing = useWebApp((state) => state.typing)
   const selection = useWebApp((state) => state.selection)
-  const language = keyboardLanguage(useLanguage())
   useEffect(() => {
     if (!typing || selection === 0) return
-    useKeyboard.getState().attach(webAppField, language)
+    useKeyboard.getState().attach(webAppField)
     return () => useKeyboard.getState().detach(webAppField.id)
-  }, [typing, selection, language])
+  }, [typing, selection])
 
   // Where the page shows through this one: the space under the bar, kept placed as the window moves (it grows
   // in from its icon) and the screen changes.

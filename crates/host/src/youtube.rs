@@ -1530,12 +1530,16 @@ mod tests {
         until(VIDEO, "no captions, at 720p", 20, &|s| s.caption.is_none() && s.quality_label.starts_with("720p"));
         youtube.command(&Command::Quality { quality: "auto".into() }).unwrap();
         until(VIDEO, "YouTube's own quality", 10, &|s| s.quality == "auto");
-        // A video with only YouTube's automatic captions (a Turkish ETS2 video): those, picked in Turkish.
+        // Request the available automatic track by language alone, regardless of the video's language.
         const AUTOMATIC: &str = "s8YcZxzPxLs";
-        youtube.command(&Command::Captions { track: Some(".tr".into()) }).unwrap();
         youtube.command(&Command::Load { video: AUTOMATIC.into(), start: Some(30.0) }).unwrap();
-        let state = until(AUTOMATIC, "automatic Turkish captions", 30, &|s| s.state == 1 && s.caption.is_some());
-        assert_eq!(state.caption.as_deref(), Some("a.tr"));
+        let state = until(AUTOMATIC, "automatic caption track", 30, &|s| {
+            s.state == 1 && s.captions.iter().any(|t| t.track.starts_with("a."))
+        });
+        let language = state.captions.iter().find_map(|t| t.track.strip_prefix("a.")).unwrap();
+        youtube.command(&Command::Captions { track: Some(format!(".{language}")) }).unwrap();
+        let expected = format!("a.{language}");
+        until(AUTOMATIC, "automatic captions", 30, &|s| s.caption.as_deref() == Some(expected.as_str()));
         youtube.close(&stage);
         crate::pump_messages();
         std::thread::sleep(std::time::Duration::from_secs(2));

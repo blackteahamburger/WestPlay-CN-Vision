@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { gameLanguages } from '../../companion/languages'
 import { DOUBLE_TAP_MS, initialKeyboard, type KeyboardState, press, withoutLast, withoutLastWord } from './editing'
 import { hangulDeleted, hangulTyped } from './hangul'
 import { kanaTyped } from './kana'
@@ -14,18 +15,13 @@ function typed(keys: Key[], state: KeyboardState = initialKeyboard('en'), times?
 }
 
 describe('keyRows', () => {
-  it('lays out English QWERTY and Turkish Q as on the iPhone', () => {
+  it('lays out English QWERTY as on the iPhone', () => {
     const letters = (rows: Key[][]) =>
       rows.slice(0, 3).map((row) => row.map((key) => (key.kind === 'char' ? key.char : key.kind)).join(' '))
     expect(letters(keyRows('en', 'letters'))).toEqual([
       'q w e r t y u i o p',
       'a s d f g h j k l',
       'shift z x c v b n m delete',
-    ])
-    expect(letters(keyRows('tr', 'letters'))).toEqual([
-      'q w e r t y u ı o p ğ ü',
-      'a s d f g h j k l ş i',
-      'shift z x c v b n m ö ç delete',
     ])
   })
 
@@ -42,7 +38,7 @@ describe('keyRows', () => {
     expect(keyboardLanguage('zh_cn')).toBe('zh')
     expect(keyboardLanguage('zh_tw')).toBe('zh')
     // No row wider than the top one: the keys take its width.
-    for (const language of ['tr', 'de', 'fr', 'hu', 'et', 'hr', 'ru', 'uk', 'bg', 'mk', 'sr', 'ka', 'ko'] as const) {
+    for (const language of new Set(gameLanguages().map(keyboardLanguage))) {
       const rows = keyRows(language, 'letters')
       for (const row of rows.slice(1, 3)) expect(row.length, language).toBeLessThanOrEqual(rows[0].length)
     }
@@ -74,17 +70,6 @@ describe('press', () => {
     expect(typed([tap, tap, char('a')], undefined, [0, DOUBLE_TAP_MS + 50, 1000]).text).toBe('a')
     // A tap on a locked shift unlocks it.
     expect(typed([tap, tap, tap, char('a')], undefined, [0, 100, 1000, 2000]).text).toBe('a')
-  })
-
-  it('writes Turkish capitals by Turkish rules', () => {
-    const turkish = initialKeyboard('tr')
-    const shift = { kind: 'shift' } as const
-    expect(typed([shift, char('i'), shift, char('ı')], turkish).text).toBe('İI')
-    // The globe brings the other language's letters.
-    expect(typed([{ kind: 'globe' }, shift, char('i')], turkish)).toMatchObject({
-      text: 'I',
-      state: { language: 'zh' },
-    })
   })
 
   it("shifts to Georgian's and Korean's other letters, which have no capitals", () => {

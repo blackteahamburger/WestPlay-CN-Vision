@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import {
   isInHost,
@@ -279,21 +279,22 @@ const COVER_CAP_MS = 30000
 export function useWebAppCover(site: WebAppSite): boolean {
   const shown = useWebApp((state) => state.shown)
   const [covering, setCovering] = useState(() => !pageDrawn(site))
-  const openedAt = useRef(Date.now())
+  const [openedAt] = useState(Date.now)
 
   // Down: a moment after the page is on show, and never sooner than the floor.
   useEffect(() => {
     if (!shown) return
-    const left = Math.max(COVER_TAIL_MS, openedAt.current + COVER_FLOOR_MS - Date.now())
+    const left = Math.max(COVER_TAIL_MS, openedAt + COVER_FLOOR_MS - Date.now())
     const timer = setTimeout(() => setCovering(false), left)
     return () => clearTimeout(timer)
-  }, [shown])
+  }, [shown, openedAt])
 
-  // Its longest, whatever happens: a site that never says it's on show has the cover taken off too.
+  // Every new cover needs a timeout, including a reload after the first timeout expired.
   useEffect(() => {
+    if (!covering) return
     const timer = setTimeout(() => setCovering(false), COVER_CAP_MS)
     return () => clearTimeout(timer)
-  }, [])
+  }, [covering])
 
   // Up again: the page went (a reload, another page of the site), and the room is the game's own until
   // it's on show again.

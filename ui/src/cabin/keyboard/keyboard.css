@@ -160,6 +160,25 @@
   flex-grow: 1.5;
 }
 
+.keyboard .key-languages {
+  display: inline-flex;
+  gap: 0.2em;
+}
+
+/* Leave room for two language codes even on a portrait screen. */
+.keyboard-row.bottom .key:has(> .key-languages.latin) {
+  min-width: 56px;
+}
+
+.keyboard .key-languages.latin {
+  font-size: 15px;
+  gap: 0.14em;
+}
+
+.keyboard .key-languages > :not(.on) {
+  opacity: 0.55;
+}
+
 .keyboard-row.bottom .key.space {
   flex-grow: 6;
   font-size: 21px;
@@ -195,6 +214,15 @@
   text-box: trim-both ex alphabetic;
   pointer-events: none;
   z-index: 1;
+}
+
+/* A physical key lights up without taking the pointer from the on-screen key. */
+.key-flash {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: rgb(255 255 255 / 0.16);
 }
 
 /* Over a key at either end of its row, the bubble reaches inward, not off the keyboard. */

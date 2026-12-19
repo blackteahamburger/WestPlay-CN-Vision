@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isInHost } from '../../../shared/host'
 import { whenTransitionEnds } from '../../state/launch'
 import { useLook } from '../../state/hooks'
@@ -43,24 +43,20 @@ export function WebPage({ tab, url }: { tab: number; url: string }) {
   // The cab's appearance, the pages' too (owner 2026-11-08: every website follows the cab's light and dark).
   const dark = useLook().appearance === 'dark'
   const darkNow = useRef(dark)
-  darkNow.current = dark
   // The cab's language: the pages are asked for in it, as an iPad's Safari asks in the device's (owner 2026-11-08).
   const { locale } = useText()
   const localeNow = useRef(locale)
-  localeNow.current = locale
   const covers = usePageHole((state) => state.covers)
   const zoom = useSafari((state) => zoomOf(state, url))
   const picture = useSafari((state) => pictureOf(tab, state.pictures[tab]))
   // The address to load the page from, if the host has let it go: read as it's placed, never a reason to place.
   const address = useRef(url)
-  address.current = url
   // Handed over before this placing: the CarPlay area is growing back.
   const returning = useRef(false)
   // Placing it now, while it follows the screen (none while it doesn't): what changes its rectangle without
   // moving the screen (the keyboard, a cover, the zoom) places it again with this.
   const placeNow = useRef<(() => void) | null>(null)
   const pageZoom = useRef(zoom)
-  pageZoom.current = zoom
   // The cab cut open over the page only once both: its own area has come in (it animates in as a tab opens or is
   // picked), and the page has drawn something (a new WebView draws nothing at all till then, not even white: cut open
   // over it, the game's own screen showed through, owner 2026-11-08). Till then the cab's own page stands in.
@@ -70,7 +66,14 @@ export function WebPage({ tab, url }: { tab: number; url: string }) {
   const ground = useSafari((state) => state.pages[tab]?.ground)
   const [entered, setEntered] = useState(false)
   const ready = useRef(false)
-  ready.current = painted && entered
+  // Position callbacks must see values belonging to the committed tab.
+  useLayoutEffect(() => {
+    darkNow.current = dark
+    localeNow.current = locale
+    address.current = url
+    pageZoom.current = zoom
+    ready.current = painted && entered
+  }, [dark, locale, url, zoom, painted, entered])
   useEffect(() => {
     // At the latest after its animation's time, whatever told of it.
     const timer = setTimeout(() => setEntered(true), ENTER_MS)

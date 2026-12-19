@@ -2,7 +2,7 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { useLive } from '../state/store'
 import { useText } from '../state/text'
 import { DeleteGlyph, HideGlyph, KeysGlyph, ShiftGlyph } from './glyphs'
-import { capital, KEYBOARD_LANGUAGES, type Key, keyRows, type Language, type ReturnKind } from './layouts'
+import { capital, type Key, keyRows, type Language, type ReturnKind } from './layouts'
 import { useCover } from '../apps/safari/hole'
 import { useKeyboard } from './store'
 import './keyboard.css'
@@ -47,11 +47,12 @@ export function Keyboard() {
     window.addEventListener('pointerup', letGo)
     window.addEventListener('pointercancel', letGo)
     return () => {
+      down.current = false
       window.removeEventListener('pointerup', letGo)
       window.removeEventListener('pointercancel', letGo)
       stopRepeat()
     }
-  }, [])
+  }, [keys.own])
   // Put away with a key held: it's let go.
   if (!field && held) setHeld(null)
 
@@ -105,7 +106,7 @@ export function Keyboard() {
       {rows.map((row, r) => (
         <div key={r} className={r === rows.length - 1 ? 'keyboard-row bottom' : 'keyboard-row'}>
           {row.map((key, i) => {
-            const id = `${r}:${i}`
+            const id = `${keys.own}:${r}:${i}`
             // Shift and delete act as they go down; every other key when let go over it.
             const immediate = key.kind === 'shift' || key.kind === 'delete'
             return (
@@ -159,7 +160,7 @@ export function Keyboard() {
                 )}
                 {key.kind === 'shift' && <ShiftGlyph shift={keys.shift} />}
                 {key.kind === 'delete' && <DeleteGlyph />}
-                {key.kind === 'globe' && <Languages language={keys.language} />}
+                {key.kind === 'globe' && <Languages language={keys.language} own={keys.own} />}
                 {key.kind === 'hide' && <HideGlyph />}
                 {key.kind === 'space' && text.keyboard.space}
                 {key.kind === 'return' && text.keyboard.returnKey[returnKind]}
@@ -176,18 +177,13 @@ export function Keyboard() {
 /** What the layer keys say: the layer they bring. */
 const LAYER_LABELS = { letters: 'ABC', numbers: '123', symbols: '#+=' } as const
 
-/** What the three languages are called on the globe key: 中, 英, 土 (the owner's wording, 2026-11-02). */
-const SHORT: Partial<Record<Language, string>> = { zh: '中', en: '英', tr: '土' }
-
-/** The globe key's face: 中/英/土, the language the keyboard is in lit and the others faint. */
-function Languages({ language }: { language: Language }) {
+/** Highlight the active keyboard on the language switch. */
+function Languages({ language, own }: { language: Language; own: Language }) {
+  const chinese = own === 'zh'
   return (
-    <span className="key-tri" aria-hidden>
-      {KEYBOARD_LANGUAGES.map((code) => (
-        <span key={code} className={code === language ? 'on' : undefined}>
-          {SHORT[code]}
-        </span>
-      ))}
+    <span className={chinese ? 'key-languages' : 'key-languages latin'} aria-hidden>
+      <span className={language === own ? 'on' : undefined}>{chinese ? '中' : own.toUpperCase()}</span>
+      <span className={language === 'en' ? 'on' : undefined}>{chinese ? '英' : 'EN'}</span>
     </span>
   )
 }

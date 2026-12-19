@@ -1,3 +1,5 @@
+import { useRef } from 'react'
+import { useCover } from '../apps/safari/hole'
 import { useText } from '../state/text'
 import { PageGlyph } from './glyphs'
 import { CANDIDATES_PER_PAGE, candidatesFor, syllablesShown } from './pinyin'
@@ -18,6 +20,10 @@ export function InputMethod() {
   const table = useKeyboard((state) => state.table)
   const page = useKeyboard((state) => state.page)
   const text = useText()
+  // Safari cuts the live page out of the cabin. The candidate bar sits outside the
+  // keyboard's rectangle, so it needs its own visible, clickable cover.
+  const bar = useRef<HTMLDivElement>(null)
+  useCover(bar, !!composing)
   if (!composing) return null
   // The page's slice of what the composition offers, and how many pages there are (the paging keys' own end).
   const offered = table ? candidatesFor(composing, table) : []
@@ -25,7 +31,7 @@ export function InputMethod() {
   const candidates = offered.slice(page * CANDIDATES_PER_PAGE, (page + 1) * CANDIDATES_PER_PAGE)
 
   return (
-    <div className="keyboard-ime" role="group" aria-label={text.keyboard.ime}>
+    <div ref={bar} className="keyboard-ime" role="group" aria-label={text.keyboard.ime}>
       <span className="keyboard-ime-pinyin">{table ? syllablesShown(composing, table) : composing}</span>
       {candidates.length > 0 && (
         <div className="keyboard-ime-candidates">

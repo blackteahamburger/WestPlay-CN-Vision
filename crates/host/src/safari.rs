@@ -2173,6 +2173,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("westplay-safari-real-{}", std::process::id()));
         let stage = Stage::new(1024, 600).unwrap();
         let mut safari = Safari::start(1024, 600, &root.join("profile"), &root.join("tabs"), Vec::new()).unwrap();
+        let locale = "tr-TR";
         for (tab, url) in
             [(3, "https://www.google.com/"), (1, "https://example.com/"), (2, "https://www.google.com/search?q=truck")]
         {
@@ -2187,7 +2188,7 @@ mod tests {
                 covers: Vec::new(),
                 dark: Some(false),
                 radius: 24.0,
-                language: Some("tr-TR".into()),
+                language: Some(locale.into()),
             };
             safari.command(&stage, &show).unwrap();
             pump(6.0);
@@ -2208,7 +2209,7 @@ mod tests {
             covers: Vec::new(),
             dark: Some(false),
             radius: 24.0,
-            language: Some("tr-TR".into()),
+            language: Some(locale.into()),
         };
         safari.command(&stage, &show).unwrap();
         // What the page says taken as the cab takes it, every frame.
@@ -2248,7 +2249,7 @@ mod tests {
         assert_eq!(widths[0], widths[1], "no scrollbar: {widths}");
         assert!(widths[2].as_f64() <= widths[1].as_f64(), "nothing past its sides: {widths}");
         assert_eq!(widths[3], true, "google.com a phone's: {widths}");
-        // Asked for in the cab's language: Google in Turkish.
+        // Compare the page's language with the locale requested for these tabs.
         let lang = safari
             .tab(3)
             .unwrap()
@@ -2256,7 +2257,8 @@ mod tests {
             .evaluate("[document.documentElement.lang, navigator.languages.join(',')].join(' / ')")
             .unwrap();
         println!("google.com's language / the page's languages: {lang}");
-        assert!(lang.starts_with("\"tr"), "google.com in Turkish: {lang}");
+        let requested = locale.split('-').next().unwrap();
+        assert!(lang.starts_with(&format!("\"{requested}")), "google.com language for {locale}: {lang}");
         // Google's home asks nothing of the kind of a Chrome.
         let home = safari.tab(3).unwrap().view.evaluate("document.body.innerText").unwrap();
         println!("google.com mentions Chrome: {}", home.contains("Chrome"));

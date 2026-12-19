@@ -1556,6 +1556,10 @@ fn create_environment(user_data: &Path, autoplay: bool) -> Result<ICoreWebView2E
         .to_string();
     if autoplay {
         arguments.push_str(" --autoplay-policy=no-user-gesture-required");
+    } else {
+        // Safari sets the scale of its offscreen tabs to the cab's zoom. Applying the
+        // monitor's DPI as well reports a 1040 px tab as 1560 px at 150% and shifts clicks.
+        arguments.push_str(" --force-device-scale-factor=1");
     }
     // The GPU it draws on (graphics.rs).
     if let Some(gpu) = GPU_ARGUMENT.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
