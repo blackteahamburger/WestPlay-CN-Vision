@@ -184,12 +184,11 @@ export function receiveWebAppVolume(volume: number): void {
   useWebApp.setState({ volume })
 }
 
-/** The app each site stands in for (apps keep their old ids: navigation's keys). Its label is that app's name
- * in the cabin's language (state/strings.ts); Now Playing opens it, and the bar above the page names it. */
+/** Open the matching cabin app from Now Playing and use its localized name above the page. */
 export const APP_OF_SITE: Record<WebAppSite, AppId> = {
-  bilibili: 'youtube',
-  qqMusic: 'youtubeMusic',
-  netease: 'spotify',
+  bilibili: 'bilibili',
+  qqMusic: 'qqMusic',
+  netease: 'netease',
   douyin: 'douyin',
   kugou: 'kugou',
 }

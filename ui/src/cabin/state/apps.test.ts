@@ -5,10 +5,13 @@ describe('the apps this release has', () => {
   it('leaves Phone and Messages for a later release, keeping Home’s order', () => {
     expect(RELEASED_APP_IDS).toEqual([
       'maps',
+      'netease',
+      'bilibili',
+      'qqMusic',
+      'douyin',
+      'kugou',
+      'kuwo',
       'music',
-      'spotify',
-      'youtube',
-      'youtubeMusic',
       'player',
       'safari',
         'radio',
@@ -16,9 +19,9 @@ describe('the apps this release has', () => {
       'vehicle',
       'timetable',
       'weather',
-      'douyin',
-      'kugou',
-      'kuwo',
+      'spotify',
+      'youtube',
+      'youtubeMusic',
       'settings',
     ])
   })

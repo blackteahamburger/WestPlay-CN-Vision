@@ -11,7 +11,7 @@ import { textScale } from '../state/textSize'
 import { iconScale } from '../state/iconSize'
 import { Player } from '../apps/youtube/Player'
 import { holeMask, onlyHole, usePageHole } from '../apps/safari/hole'
-import { useYouTube } from '../apps/youtube/youtube'
+import { useActiveVideo, useYouTube, videoStore } from '../apps/youtube/youtube'
 import { useWebApp } from '../apps/web/webapp'
 import { useYouTubeMusic } from '../apps/youtubeMusic/youtubeMusic'
 import { Keyboard } from '../keyboard/Keyboard'
@@ -116,8 +116,8 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
   const button = returnButtonCentre(profile, insets.left, layout, size, width, height)
   // A video full screen: the rest of the CarPlay area steps aside for it (apps/youtube/youtube.css). A video
   // in small (YouTube's Now playing): the CarPlay area is cut open where it shows.
-  const watching = useYouTube((state) => state.open)
-  const holdSidebar = useYouTube((state) => state.holdSidebar)
+  const watching = useActiveVideo((state) => state.open)
+  const holdSidebar = useActiveVideo((state) => state.holdSidebar)
   // YouTube Music's music video in its Now Playing, the same way.
   const youtubeHole = useYouTube((state) => state.hole)
   const musicHole = useYouTubeMusic((state) => state.hole)
@@ -137,7 +137,7 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
   const peek = useSidebarPeek(watching, carplay)
   useEffect(() => {
     // Brought back, it goes again as soon as it's left, without the wait it has as YouTube opens.
-    if (peek) useYouTube.setState({ holdSidebar: false })
+    if (peek) videoStore().setState({ holdSidebar: false })
   }, [peek])
 
   // Glass cards over the wallpaper take the look their words read in there (shell/adaptiveInk.ts).

@@ -51,7 +51,8 @@ import {
   signIn,
   signOut,
   stopVideo,
-  useYouTube,
+  useActiveVideo,
+  videoStore,
   type View,
   type Watched,
 } from './youtube'
@@ -71,15 +72,15 @@ const FIELD = 'youtube-search'
  */
 export function YouTubeApp() {
   const text = useText()
-  const views = useYouTube((store) => store.views)
+  const views = useActiveVideo((store) => store.views)
   const [query, setQuery] = useState('')
   const typing = useKeyboard((state) => state.field?.id === FIELD)
-  const dark = useYouTube((store) => store.dark)
+  const dark = useActiveVideo((store) => store.dark)
   const language = googleLanguage(useText().locale)
   useEffect(() => setLanguage(language), [language])
   // Left while watching: back to the video.
   useEffect(() => {
-    if (useYouTube.getState().returnToPlayer) reopenPlayer(true)
+    if (videoStore().getState().returnToPlayer) reopenPlayer(true)
   }, [])
 
   const search = (wanted: string) => {
@@ -111,7 +112,7 @@ export function YouTubeApp() {
           ? `app-panel youtube-app bilibili-app${dark ? ' bili-dark' : ''}`
           : 'app-panel youtube-app'
       }
-      aria-label={text.apps.youtube}
+      aria-label={text.apps[currentSite()]}
     >
       <div className="yt-top">
         {views.length > 0 && !typing && (
@@ -165,10 +166,10 @@ export function YouTubeApp() {
  * top).
  */
 function BilibiliRail() {
-  const section = useYouTube((store) => store.section)
-  const page = useYouTube((store) => store.page)
-  const dark = useYouTube((store) => store.dark)
-  const account = useYouTube((store) => store.account)
+  const section = useActiveVideo((store) => store.section)
+  const page = useActiveVideo((store) => store.page)
+  const dark = useActiveVideo((store) => store.dark)
+  const account = useActiveVideo((store) => store.account)
   const items = [
     {
       id: 'home' as const,
@@ -290,9 +291,9 @@ function Page({ view }: { view: View }) {
  * it opens full screen again. */
 function NowPlaying() {
   const text = useText()
-  const current = useYouTube((store) => store.current)
-  const open = useYouTube((store) => store.open)
-  const state = useYouTube((store) => store.state)
+  const current = useActiveVideo((store) => store.current)
+  const open = useActiveVideo((store) => store.open)
+  const state = useActiveVideo((store) => store.state)
   if (!current || open) return null
   const playing = state?.video === current.video && state.state === 1
   // The video itself once YouTube's player has it (in WestPlay), its thumbnail until then.
@@ -324,7 +325,7 @@ function NowPlaying() {
 /** The player's picture, its menu holding Sign out; or, not signed in, Sign in. */
 function Account() {
   const text = useText()
-  const account = useYouTube((store) => store.account)
+  const account = useActiveVideo((store) => store.account)
   const [menu, setMenu] = useState(false)
   if (!account) return null
   if (!account.signedIn) {
@@ -362,7 +363,7 @@ function Account() {
 /** While Google's sign-in is open on the PC: where to finish it. */
 function SigningIn() {
   const text = useText()
-  const signingIn = useYouTube((store) => store.signingIn)
+  const signingIn = useActiveVideo((store) => store.signingIn)
   return signingIn ? (
     <p className="yt-signing-in" role="status">
       <PersonGlyph />
@@ -374,9 +375,13 @@ function SigningIn() {
 /** Home: signed in, YouTube's own; otherwise this PC's. Bilibili's own front page is the same recency feed
  * signed in or not (its recommendations don't need an account), so it's always the signed-in Home there. */
 function Home({ onSearch }: { onSearch(query: string): void }) {
-  const signedIn = useYouTube((store) => store.account?.signedIn ?? false)
-  if (currentSite() === 'bilibili') return <BilibiliHome />
-  return signedIn ? <SignedInHome onSearch={onSearch} /> : <LocalHome onSearch={onSearch} />
+  const account = useActiveVideo((store) => store.account)
+  if (currentSite() === 'bilibili') {
+    // Drop the previous account's profile, messages, feeds and in-flight list callbacks together.
+    const owner = account?.signedIn ? (account.mid || account.name || 'signed-in') : 'guest'
+    return <BilibiliHome key={owner} />
+  }
+  return account?.signedIn ? <SignedInHome onSearch={onSearch} /> : <LocalHome onSearch={onSearch} />
 }
 
 /**
@@ -384,7 +389,7 @@ function Home({ onSearch }: { onSearch(query: string): void }) {
  * 动态, or the section's list (its front page, its selection, its ranking, its series).
  */
 function BilibiliHome() {
-  const page = useYouTube((store) => store.page)
+  const page = useActiveVideo((store) => store.page)
   if (page === 'profile') return <BilibiliProfile />
   if (page === 'messages') return <BilibiliMessages />
   if (page === 'dynamics') return <BilibiliDynamics />
@@ -394,7 +399,7 @@ function BilibiliHome() {
 /** The player's own page, as Bilibili's own shows it: the banner (their picture, name, level, coins and
  * numbers), the tabs, and the tab's own videos (with when each was watched). */
 function BilibiliProfile() {
-  const account = useYouTube((store) => store.account)
+  const account = useActiveVideo((store) => store.account)
   const [profile, setProfile] = useState<YouTubeProfile | null>(null)
   const [status, setStatus] = useState<'loading' | 'done' | 'failed'>('loading')
   const [kind, setKind] = useState<'history' | 'favorites' | 'later'>('history')
@@ -402,17 +407,8 @@ function BilibiliProfile() {
   const [favorites, setFavorites] = useState<YouTubeVideo[]>([])
   const [favMore, setFavMore] = useState<string | null>(null)
   useEffect(() => {
-    setFavorites([])
-    setFavMore(null)
-  }, [kind])
-  useEffect(() => {
-    if (!account?.signedIn) {
-      setProfile(null)
-      setStatus('done')
-      return
-    }
+    if (!account?.signedIn) return
     let current = true
-    setStatus('loading')
     ask({ action: 'profile' }).then((answer) => {
       if (!current) return
       setProfile(answer.failed ? null : (answer.profile ?? null))
@@ -518,7 +514,12 @@ function BilibiliProfile() {
                     type="button"
                     className={kind === tab.id ? 'bili-tab on' : 'bili-tab'}
                     aria-pressed={kind === tab.id}
-                    onClick={() => setKind(tab.id)}
+                    onClick={() => {
+                      if (kind === tab.id) return
+                      setKind(tab.id)
+                      setFavorites([])
+                      setFavMore(null)
+                    }}
                   >
                     {tab.label}
                   </button>
@@ -548,18 +549,14 @@ function BilibiliProfile() {
 
 /** The player's messages: its own tabs (its chats, the replies, the @s, the likes), a row per message. */
 function BilibiliMessages() {
-  const account = useYouTube((store) => store.account)
+  const account = useActiveVideo((store) => store.account)
   const [kind, setKind] = useState<'chat' | 'reply' | 'at' | 'like'>('chat')
   const [messages, setMessages] = useState<YouTubeMessage[]>([])
   const [unread, setUnread] = useState<YouTubeUnread | null>(null)
   const [status, setStatus] = useState<'loading' | 'done' | 'failed'>('loading')
   const [tries, setTries] = useState(0)
   useEffect(() => {
-    if (!account?.signedIn) {
-      setMessages([])
-      setStatus('done')
-      return
-    }
+    if (!account?.signedIn) return
     let current = true
     setStatus('loading')
     ask({ action: 'messages', kind }).then((answer) => {
@@ -658,22 +655,23 @@ function BilibiliMessages() {
 /** The player's 动态: the UP 主s they follow down the left, their cards in the flow (all of them, or the
  * videos only), a page more as the flow nears its end. */
 function BilibiliDynamics() {
-  const account = useYouTube((store) => store.account)
+  const account = useActiveVideo((store) => store.account)
   const [video, setVideo] = useState(false)
   const [cards, setCards] = useState<YouTubeDynamic[]>([])
   const [more, setMore] = useState<string | null>(null)
   const [status, setStatus] = useState<'loading' | 'done' | 'failed'>('loading')
-  const asking = useRef(false)
+  const asking = useRef<Question | null>(null)
   const load = useCallback(
     (next: string | null) => {
       if (asking.current) return
-      asking.current = true
       if (!next) setStatus('loading')
       const question: Question = next
         ? { action: 'dynamics', video, more: next }
         : { action: 'dynamics', video }
+      asking.current = question
       ask(question).then((answer) => {
-        asking.current = false
+        if (asking.current !== question) return
+        asking.current = null
         if (answer.failed) {
           setStatus('failed')
           return
@@ -689,10 +687,14 @@ function BilibiliDynamics() {
     [video],
   )
   useEffect(() => {
+    if (!account?.signedIn) return
     setCards([])
     setMore(null)
     load(null)
-  }, [load])
+    return () => {
+      asking.current = null
+    }
+  }, [load, account?.signedIn])
 
   if (!account?.signedIn) {
     return (
@@ -824,7 +826,7 @@ function BilibiliDynamicCard({ card }: { card: YouTubeDynamic }) {
 /** Bilibili's own section (its rail's): its front page's feed, its selection, its ranking, its bangumi or its
  * films, with the tabs of the ones beside it. */
 function BilibiliSection() {
-  const section = useYouTube((store) => store.section)
+  const section = useActiveVideo((store) => store.section)
   // A press of 刷新 asks the section's own list again (a new list: its `key`).
   const [round, setRound] = useState(0)
   // The rail's own lists, Bilibili's titles for them. Live rooms were one of them: taken out (owner
@@ -1079,8 +1081,8 @@ function SignedInHome({ onSearch }: { onSearch(query: string): void }) {
 /** Home not signed in: the chips (each a search), the videos watched here and the searches made here. */
 function LocalHome({ onSearch }: { onSearch(query: string): void }) {
   const text = useText()
-  const watched = useYouTube((store) => store.watched)
-  const searches = useYouTube((store) => store.searches)
+  const watched = useActiveVideo((store) => store.watched)
+  const searches = useActiveVideo((store) => store.searches)
   return (
     <div className="yt-scroll yt-home">
       <div className="yt-chips">
@@ -1164,7 +1166,7 @@ function Suggestions({
   onFill(q: string): void
 }) {
   const text = useText()
-  const searches = useYouTube((store) => store.searches)
+  const searches = useActiveVideo((store) => store.searches)
   const [suggested, setSuggested] = useState<{ query: string; list: string[] }>({ query: '', list: [] })
   useEffect(() => {
     const trimmed = query.trim()
@@ -1466,16 +1468,19 @@ function VideoList({
   // then, a first one a moment after opening the page failing): the player then sees it come up, not a retry
   // button. YouTube's own asks stay as they are (its failure is YouTube's to report).
   const tries = useRef(0)
-  const load = useCallback((next: string | null) => {
-    if (asking.current) return
+  const active = useRef(false)
+  const retry = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const load = useCallback(function load(next: string | null) {
+    if (!active.current || asking.current) return
     asking.current = true
     setStatus('loading')
     ask(asked.current.question(next)).then((answer: YouTubeAnswer) => {
       asking.current = false
+      if (!active.current) return
       if (answer.failed) {
         if (currentSite() === 'bilibili' && tries.current < 2) {
           tries.current++
-          setTimeout(() => load(next), 700)
+          retry.current = setTimeout(() => load(next), 700)
           return
         }
         setStatus('failed')
@@ -1498,7 +1503,14 @@ function VideoList({
       setStatus('done')
     })
   }, [])
-  useEffect(() => load(null), [load])
+  useEffect(() => {
+    active.current = true
+    load(null)
+    return () => {
+      active.current = false
+      clearTimeout(retry.current)
+    }
+  }, [load])
 
   const nearEnd = (element: HTMLDivElement) =>
     element.scrollTop + element.clientHeight > element.scrollHeight - element.clientHeight * 0.8

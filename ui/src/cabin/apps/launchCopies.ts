@@ -17,7 +17,7 @@ import type { Language } from '../state/text'
  */
 
 /** The apps opened through a launch copy: those whose building held up their window's opening. */
-export const COPIED: readonly AppId[] = ['music', 'spotify', 'youtubeMusic', 'radio']
+export const COPIED: readonly AppId[] = ['music', 'netease', 'qqMusic', 'spotify', 'youtubeMusic', 'radio']
 
 export function isCopied(app: AppId): boolean {
   return COPIED.includes(app)
@@ -25,7 +25,7 @@ export function isCopied(app: AppId): boolean {
 
 /** The copies' layout version: a change to how they're made or shown leaves the old ones unread (1: built
  * apart, signed out; 2: saved at any opening, with its content). */
-const VERSION = 3
+const VERSION = 4
 
 // The copies of an older layout, gone (they'd only take room).
 try {

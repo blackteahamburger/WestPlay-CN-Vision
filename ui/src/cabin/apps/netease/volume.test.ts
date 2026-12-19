@@ -23,6 +23,14 @@ describe('the volume, which is the player’s', () => {
     expect(hears(startVolume(null), 0.5)).toEqual({ level: 0.5, mine: false })
   })
 
+  it('keeps the initial volume through a pause and resume before the first slider change', () => {
+    let volume = startVolume(null)
+    for (const fade of [0.75, 0.25, 0, 0.25, 0.75, 1]) {
+      volume = hears(volume, soundingVolume(volume, fade), fade)
+      expect(volume.level).toBe(DEFAULT_VOLUME)
+    }
+  })
+
   it('never lets a message move the player’s own volume — the bug this rule is for', () => {
     // Each message echoes the volume the player dragged: taken as the app's, the bar stepped to a new level a
     // little each time. It's theirs: the message is heard and not obeyed.

@@ -1,6 +1,6 @@
 import { Crossfade } from '../apps/music/Crossfade'
 import { VideoWidget } from '../apps/youtube/VideoWidget'
-import { command, nextVideo, play, previousVideo, useYouTube } from '../apps/youtube/youtube'
+import { command, nextVideo, play, previousVideo, useBilibili } from '../apps/youtube/youtube'
 import {
   LyricsGlyph,
   NextGlyph,
@@ -116,17 +116,17 @@ function BilibiliWidget({ bilibili }: { bilibili: NonNullable<ReturnType<typeof 
       source={bilibili.source}
       artwork={bilibili.artwork}
       onOpen={() => {
-        useYouTube.setState({ returnToPlayer: true })
-        go({ type: 'openApp', app: 'youtube' })
+        useBilibili.setState({ returnToPlayer: true })
+        go({ type: 'openApp', app: 'bilibili' })
       }}
       onControl={(action) => {
         if (action === 'playPause') command({ action: playing ? 'pause' : 'play' }, 'bilibili')
         else if (action === 'next') {
-          const next = nextVideo()
-          if (next) play(next, false)
+          const next = nextVideo('bilibili')
+          if (next) play(next, false, undefined, 'bilibili')
         } else if (action === 'previous') {
-          const before = previousVideo()
-          if (before) play(before, false)
+          const before = previousVideo('bilibili')
+          if (before) play(before, false, undefined, 'bilibili')
         }
       }}
     />
@@ -142,7 +142,7 @@ function NeteaseWidget({ netease }: { netease: NonNullable<ReturnType<typeof use
       artwork={netease.artwork}
       onOpen={() => {
         useNetease.setState({ nowPlaying: true })
-        go({ type: 'openApp', app: 'spotify' })
+        go({ type: 'openApp', app: 'netease' })
       }}
       onControl={(action) => {
         if (action === 'playPause') playOrPauseNetease()
@@ -292,7 +292,7 @@ function QqMusicWidget({ qqMusic }: { qqMusic: NonNullable<ReturnType<typeof use
       artwork={qqMusic.artwork}
       onOpen={() => {
         useQqMusic.setState({ nowPlaying: true })
-        go({ type: 'openApp', app: 'youtubeMusic' })
+        go({ type: 'openApp', app: 'qqMusic' })
       }}
       volume={useQqMusic((state) => state.playback?.volume ?? null)}
       onVolume={(level, done) => setQqMusicVolume(level, done)}

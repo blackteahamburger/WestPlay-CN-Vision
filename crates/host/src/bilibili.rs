@@ -1660,12 +1660,13 @@ pub fn state_message(state: Option<&State>) -> String {
 pub fn account_message(account: &Account) -> String {
     let mut message = serde_json::to_value(account).expect("accounts serialise");
     message["type"] = "youtubeAccount".into();
+    message["site"] = "bilibili".into();
     message.to_string()
 }
 
 /// `{"type":"youtubeSignIn","open":鈥`: whether the sign-in window is open.
 pub fn sign_in_message(open: bool) -> String {
-    serde_json::json!({ "type": "youtubeSignIn", "open": open }).to_string()
+    serde_json::json!({ "type": "youtubeSignIn", "site": "bilibili", "open": open }).to_string()
 }
 
 /// `{"type":"youtubeAnswer","id":鈥?"videos":[鈥,鈥`: Bilibili's answer to the page's question.
@@ -2006,17 +2007,17 @@ mod tests {
             read(
                 r#"{"account":{"signedIn":true,"avatar":"https://i0.hdslb.com/me=s88","name":"Someone","email":"x@y"}}"#
             ),
-            r#"{"avatar":"https://i0.hdslb.com/me=s88","mid":null,"name":"Someone","signedIn":true,"type":"youtubeAccount"}"#
+            r#"{"avatar":"https://i0.hdslb.com/me=s88","mid":null,"name":"Someone","signedIn":true,"site":"bilibili","type":"youtubeAccount"}"#
         );
         assert_eq!(
             read(r#"{"account":{"signedIn":true,"avatar":"https://evil.example/track.png"}}"#),
-            r#"{"avatar":null,"mid":null,"name":"","signedIn":true,"type":"youtubeAccount"}"#
+            r#"{"avatar":null,"mid":null,"name":"","signedIn":true,"site":"bilibili","type":"youtubeAccount"}"#
         );
         assert_eq!(
             read(r#"{"account":{"signedIn":false,"avatar":"https://i0.hdslb.com/me"}}"#),
-            r#"{"avatar":null,"mid":null,"name":"","signedIn":false,"type":"youtubeAccount"}"#
+            r#"{"avatar":null,"mid":null,"name":"","signedIn":false,"site":"bilibili","type":"youtubeAccount"}"#
         );
-        assert_eq!(sign_in_message(true), r#"{"open":true,"type":"youtubeSignIn"}"#);
+        assert_eq!(sign_in_message(true), r#"{"open":true,"site":"bilibili","type":"youtubeSignIn"}"#);
         let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().is_sound();
         assert!(sound(r#"{"action":"feed","id":1,"which":"subscriptions"}"#));
         assert!(!sound(r#"{"action":"feed","id":1,"which":"home","more":"no spaces"}"#));

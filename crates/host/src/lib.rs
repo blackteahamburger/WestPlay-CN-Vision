@@ -167,9 +167,9 @@ pub struct Status {
     /// each one's window is open (weblogin.rs).
     pub web_logins: weblogin::Logins,
     /// Whether KuGou Music is signed in, as its layer says (`/kugou/health`; `None`: its layer isn't there).
-    /// The app in the cab signs in by a QR, so the layer is the one that knows, and the companion's accounts
-    /// page shows its account from here (owner 2026-11-28).
     pub kugou_signed_in: Option<bool>,
+    /// Whether the desktop QR sign-in window is open.
+    pub kugou_signing_in: bool,
     /// Whether Kuwo Music is signed in, as the same layer says (`/kuwo/health`; `None`: its layer isn't
     /// there), and whether its sign-in page is open in a window on the desktop.
     pub kuwo_signed_in: Option<bool>,
@@ -196,8 +196,7 @@ pub struct AccountRequests {
     pub bilibili: AccountRequest,
     pub netease: AccountRequest,
     pub qq_music: AccountRequest,
-    /// KuGou Music's account, which is its layer's (`/kugou/health`): signing in opens the cab's own app on
-    /// its QR, signing out is the layer's own route (`netease_layer::kugou_sign_out`).
+    /// KuGou Music's account. The layer serves the desktop QR and signs the user out.
     pub kugou: AccountRequest,
     /// Kuwo Music's, as KuGou's: its layer's account (`/kuwo/health`), signed in on the page that layer
     /// serves (`/kuwo/login`), signed out on its own route (`netease_layer::kuwo_sign_out`).
@@ -654,6 +653,8 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
     let mut webapp: Option<webapp::WebApp> = None;
     // QQ Music's own player (ui/src/cabin/apps/qq): its hidden page, and what it last said.
     let mut qq_music: Option<qq_music::QqMusic> = None;
+    let mut qq_music_state: Option<String> = None;
+    let mut qq_music_playback: Option<String> = None;
     // The app's questions that came before its Start: asked again once the page is up.
     let mut qq_music_early: Vec<qq_music::Command> = Vec::new();
     // Signing out asked for by the app in the cab (not the companion): its page is closed for the sign-out
@@ -1042,6 +1043,9 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     // 页面跟着关了，没有谁会再说“已退出”：直接告诉车机，退出登录按钮按下就有反应
                     // （2026-11-28：按钮按了像没按）。伴侣窗口的账号页同理，不开窗口也能知道
                     // （`tell_signed_in`）。
+                    qq_music_state = None;
+                    qq_music_playback = None;
+                    qq_music_early.clear();
                     let _ = webview.post_json(&qq_music::signed_out_message());
                     web_logins.tell_signed_in(which, false);
                     // 车机里那个应用按的退出：它没有页面就没人答复（一直转圈），退出后的匿名页立刻
@@ -1183,6 +1187,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             let mut now = status.web_logins;
             // Bilibili's page, through its own client: it reports as the page loads.
             if let Some(player) = &bilibili {
+                now.bilibili.signing_in = bilibili_window_open || bilibili_confirming;
                 if let Some(signed_in) = player.signed_in() {
                     now.bilibili.signed_in = Some(signed_in);
                 }
@@ -1227,6 +1232,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
             .copied()
             .find(|&port| netease_layer::health(port).is_some());
         status.kugou_signed_in = layer_port.and_then(netease_layer::kugou);
+        status.kugou_signing_in = kugou_sign_in.is_some();
         status.kuwo_signed_in = layer_port.and_then(netease_layer::kuwo);
         status.kuwo_signing_in = kuwo_sign_in.is_some();
 
@@ -1797,8 +1803,23 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     if let Some(message) = &webapp_message {
                         let _ = webview.post_json(message);
                     }
-                    let youtube = youtube_message.iter().chain(&youtube_account_message);
-                    let all = player_messages.iter().chain(&receiver_message).chain(route).chain(&weather_message).chain(youtube);
+                    if youtube_window_open {
+                        let _ = webview.post_json(&youtube::sign_in_message(true));
+                    }
+                    if bilibili_window_open {
+                        let _ = webview.post_json(&bilibili::sign_in_message(true));
+                    }
+                    let all = player_messages
+                        .iter()
+                        .chain(&receiver_message)
+                        .chain(route)
+                        .chain(&weather_message)
+                        .chain(&youtube_message)
+                        .chain(&youtube_account_message)
+                        .chain(&bilibili_message)
+                        .chain(&bilibili_account_message)
+                        .chain(&qq_music_state)
+                        .chain(&qq_music_playback);
                     for message in all {
                         let _ = webview.post_json(message);
                     }
@@ -1895,10 +1916,21 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                             closing.close(&stage);
                         }
                         youtube_message = None;
+                        youtube_account_message = None;
+                        youtube_confirming = false;
+                        if youtube_window_open {
+                            youtube_window_open = false;
+                            let _ = webview.post_json(&youtube::sign_in_message(false));
+                        }
                         let _ = webview.post_json(&youtube::state_message(None));
                     } else if youtube.is_none() && matches!(command, youtube::Command::Hide) {
                         // Nothing to hide: YouTube isn't running (a page reloading says it anyway).
                     } else if let Some(player) = start_youtube(&mut youtube, &stage, &config) {
+                        if matches!(command, youtube::Command::Show { .. })
+                            && let Some(other) = &bilibili
+                        {
+                            let _ = other.command(&bilibili::Command::Hide);
+                        }
                         let _ = player.command(&command);
                         // YouTube Music shares the sign-in: its page again, signed out.
                         if command == youtube::Command::SignOut
@@ -1914,17 +1946,19 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                             closing.close(&stage);
                         }
                         bilibili_message = None;
+                        bilibili_account_message = None;
+                        bilibili_confirming = false;
+                        if bilibili_window_open {
+                            bilibili_window_open = false;
+                            let _ = webview.post_json(&bilibili::sign_in_message(false));
+                        }
                         let _ = webview.post_json(&bilibili::state_message(None));
                     } else if bilibili.is_none() && matches!(command, bilibili::Command::Hide) {
                         // Nothing to hide: Bilibili isn't running (a page reloading says it anyway).
                     } else {
-                        // One picture at a time: Bilibili's own takes the place YouTube's had (its
-                        // site unreachable here, YouTube's error page would show through the cabin
-                        // page's picture).
-                        if matches!(
-                            command,
-                            bilibili::Command::Show { .. } | bilibili::Command::Load { .. }
-                        ) && let Some(other) = &youtube
+                        // Only showing a picture displaces the other one. A background skip just loads a video.
+                        if matches!(command, bilibili::Command::Show { .. })
+                            && let Some(other) = &youtube
                         {
                             let _ = other.command(&youtube::Command::Hide);
                         }
@@ -2032,11 +2066,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                                     for waiting in qq_music_early.drain(..) {
                                         let _ = app.command(&waiting);
                                     }
-                                }
-                                // Its sign-in window is the host's own (below), and it asks for it
-                                // here rather than in a match arm nothing reaches.
-                                if matches!(command, qq_music::Command::SignIn) {
-                                    config.accounts.qq_music.request(AccountAction::SignIn);
                                 }
                             }
                             qq_music::Command::Ask { .. } => qq_music_early.push(command),
@@ -2292,6 +2321,12 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     failed.close(&stage);
                 }
                 bilibili_message = None;
+                bilibili_account_message = None;
+                bilibili_confirming = false;
+                if bilibili_window_open {
+                    bilibili_window_open = false;
+                    let _ = webview.post_json(&bilibili::sign_in_message(false));
+                }
                 let _ = webview.post_json(&bilibili::state_message(None));
             } else {
                 let mut state = None;
@@ -2364,6 +2399,12 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     failed.close(&stage);
                 }
                 youtube_message = None;
+                youtube_account_message = None;
+                youtube_confirming = false;
+                if youtube_window_open {
+                    youtube_window_open = false;
+                    let _ = webview.post_json(&youtube::sign_in_message(false));
+                }
                 let _ = webview.post_json(&youtube::state_message(None));
             } else {
                 // Every answer, and how the player plays now.
@@ -2388,8 +2429,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                         youtube::Report::SignInWindow(open) => {
                             let _ = webview.post_json(&youtube::sign_in_message(open));
                             youtube_window_open = open;
-                            status.youtube_signing_in = youtube_window_open || youtube_confirming;
-                            (config.on_status)(&status);
                         }
                         youtube::Report::Confirming(confirming) => {
                             // Signed in in YouTube's window: YouTube Music (the same sign-in) loads again too.
@@ -2397,8 +2436,6 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                                 let _ = music.reload();
                             }
                             youtube_confirming = confirming;
-                            status.youtube_signing_in = youtube_window_open || youtube_confirming;
-                            (config.on_status)(&status);
                         }
                         youtube::Report::State(latest) => {
                             let heard = youtube_heard(&latest);
@@ -2444,10 +2481,22 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
         }
 
         // QQ Music's own player: what it says (its state, its answers, what it plays), sent on to the page.
+        if qq_music.as_ref().is_some_and(|app| players_closing || app.failed()) {
+            if let Some(failed) = qq_music.take() {
+                failed.close(&stage);
+            }
+            qq_music_state = None;
+            qq_music_playback = None;
+            let _ = webview.post_json(&qq_music::state_message(None));
+        }
         if let Some(app) = &qq_music {
             for report in app.take_reports() {
-                let message = match report {
-                    qq_music::Report::State(state) => qq_music::state_message(Some(&state)),
+                match report {
+                    qq_music::Report::State(state) => {
+                        let message = qq_music::state_message(Some(&state));
+                        let _ = webview.post_json(&message);
+                        qq_music_state = Some(message);
+                    }
                     qq_music::Report::Answer(answer) => {
                         // What came back, and why if it couldn't: the page's own console isn't in this
                         // log, so a question that never comes back otherwise only shows as a spinner in
@@ -2469,13 +2518,14 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                             .join("+")
                         };
                         log!("[qq music] answered {}: {what}", answer.answer);
-                        qq_music::answer_message(&answer)
+                        let _ = webview.post_json(&qq_music::answer_message(&answer));
                     }
                     qq_music::Report::Playback(playback) => {
-                        qq_music::playback_message(playback.as_deref())
+                        let message = qq_music::playback_message(playback.as_deref());
+                        let _ = webview.post_json(&message);
+                        qq_music_playback = Some(message);
                     }
-                };
-                let _ = webview.post_json(&message);
+                }
             }
         }
 
@@ -2592,6 +2642,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 spotify_playback = None;
                 status.spotify_signed_in = None;
                 status.spotify_signing_in = false;
+                spotify_signing_in = false;
                 spotify_confirming = false;
                 (config.on_status)(&status);
                 let _ = webview.post_json(&spotify::state_message(None, false));
@@ -2934,6 +2985,14 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     let _ = webview.post_json(&message);
                 }
             }
+        }
+
+        // Both YouTube players share the same account in the companion. Closing either
+        // WebView must also release its pending sign-in, even if no final report arrived.
+        let signing_in = youtube_window_open || youtube_confirming || youtube_music_window_open || youtube_music_confirming;
+        if status.youtube_signing_in != signing_in {
+            status.youtube_signing_in = signing_in;
+            (config.on_status)(&status);
         }
 
         // What the player typed on their own keyboard, and whether it types (the plugin decides: the truck
@@ -4842,6 +4901,12 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         let apple_music = (json["appleMusicSignedIn"].as_bool(), json["appleMusicSigningIn"].as_bool());
         assert_eq!(apple_music, (Some(true), Some(true)));
+        let mut status = super::Status { kugou_signed_in: Some(false), kugou_signing_in: true, ..Default::default() };
+        status.web_logins.bilibili.signing_in = true;
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(json["kugouSignedIn"], false);
+        assert_eq!(json["kugouSigningIn"], true);
+        assert_eq!(json["webLogins"]["bilibili"]["signingIn"], true);
     }
 
     #[test]

@@ -14,7 +14,7 @@ export const youtubePlayer: MusicPlayer = {
   // whichever site the app is showing, and Bilibili is the other one. With the default, Bilibili
   // starting a video made `oneAtATime` pause YouTube — and the pause went to Bilibili's own player,
   // which had just started (`owner 2026-11-25`: "B站播放后会自动暂停").
-  playingHere: () => isPlaying(useYouTube.getState().states.youtube.state),
+  playingHere: () => isPlaying(useYouTube.getState().state),
   pauseHere: () => command({ action: 'pause' }, 'youtube'),
   resumeHere: () => command({ action: 'play' }, 'youtube'),
   // The volume every video plays at (none while muted).
@@ -28,19 +28,19 @@ export const youtubePlayer: MusicPlayer = {
   // five seconds, or with none before) or the one before; where it shows, as it is.
   skip: (direction) => {
     if (direction === 1) {
-      const next = nextVideo()
-      if (next) play(next, false)
+      const next = nextVideo('youtube')
+      if (next) play(next, false, undefined, 'youtube')
       return
     }
-    const before = previousVideo()
-    if (positionNow() > 5 || !before) command({ action: 'seek', seconds: 0 }, 'youtube')
-    else play(before, false)
+    const before = previousVideo('youtube')
+    if (positionNow('youtube') > 5 || !before) command({ action: 'seek', seconds: 0 }, 'youtube')
+    else play(before, false, undefined, 'youtube')
   },
   subscribe: (changed) =>
     useYouTube.subscribe((youtube, before) =>
       // Its own state (`states.youtube`), not `state` — that one becomes Bilibili's the moment the
       // app is showing Bilibili, and YouTube starting a video would go unnoticed.
-      changed(isPlaying(youtube.states.youtube.state) && !isPlaying(before.states.youtube.state)),
+      changed(isPlaying(youtube.state) && !isPlaying(before.state)),
     ),
 }
 

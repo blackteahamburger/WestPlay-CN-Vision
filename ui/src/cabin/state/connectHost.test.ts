@@ -23,6 +23,121 @@ afterEach(() => {
 })
 
 describe('connectHost', () => {
+  it('routes account and sign-in reports to the service that sent them, even off screen', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost } = await import('./store')
+    const { setSite, useBilibili, useYouTube } = await import('../apps/youtube/youtube')
+    const { useSpotify } = await import('../apps/spotify/spotify')
+    const { useYouTubeMusic } = await import('../apps/youtubeMusic/youtubeMusic')
+    const { useQqMusic } = await import('../apps/qq/qqMusic')
+    const disconnect = connectHost()
+    setSite('bilibili')
+    webview.send({ type: 'youtubeSignIn', open: true })
+    webview.send({ type: 'youtubeAccount', site: 'bilibili', signedIn: true, avatar: null, mid: '42' })
+    webview.send({ type: 'youtubeAccount', signedIn: false, avatar: null })
+    expect(useBilibili.getState()).toMatchObject({ account: { signedIn: true, mid: '42' }, signingIn: false })
+    expect(useYouTube.getState()).toMatchObject({ account: { signedIn: false }, signingIn: true })
+    setSite('youtube')
+    webview.send({ type: 'youtubeSignIn', site: 'bilibili', open: true })
+    webview.send({ type: 'youtubeSignIn', open: false })
+    webview.send({ type: 'youtubeAccount', signedIn: true, avatar: null })
+    webview.send({ type: 'youtubeAccount', site: 'bilibili', signedIn: false, avatar: null })
+    expect(useYouTube.getState()).toMatchObject({ account: { signedIn: true }, signingIn: false })
+    expect(useBilibili.getState()).toMatchObject({ account: { signedIn: false }, signingIn: true })
+    webview.send({ type: 'spotify', signedIn: true, signingIn: false, playing: false })
+    webview.send({ type: 'youtubeMusic', signedIn: true, signingIn: false, playing: false, avatar: null })
+    webview.send({ type: 'qqMusic', signedIn: false, playing: false, avatar: null })
+    expect(useSpotify.getState().signedIn).toBe(true)
+    expect(useYouTubeMusic.getState().signedIn).toBe(true)
+    expect(useQqMusic.getState().signedIn).toBe(false)
+    disconnect()
+  })
+
+  it('preserves existing Bilibili searches and keeps new YouTube history separate after reload', async () => {
+    vi.stubGlobal('window', {})
+    const data = new Map([['westplay.youtube', JSON.stringify({ version: 1, state: { searches: ['before'] } })]])
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+    })
+    const video = await import('../apps/youtube/youtube')
+    video.rememberSearch('international')
+    video.setSite('bilibili')
+    video.rememberSearch('local')
+    vi.resetModules()
+    const { useBilibili, useYouTube } = await import('../apps/youtube/youtube')
+    expect(useBilibili.getState().searches).toEqual(['local', 'before'])
+    expect(useYouTube.getState().searches).toEqual(['international'])
+  })
+
+  it.each(['bilibili', 'youtube'] as const)('resumes a background %s video reported after page reload', async (site) => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost } = await import('./store')
+    const { youtubePlayer } = await import('../apps/youtube/pauseWithGame')
+    const { bilibiliPlayer } = await import('../apps/youtube/bilibiliPlayer')
+    const { keybinds } = await import('../apps/keybinds')
+    const disconnect = connectHost()
+    const keys = keybinds([youtubePlayer, bilibiliPlayer])
+    const report = (state: number) => webview.send({
+      type: 'youtube',
+      site,
+      state: {
+        state, video: 'id', title: 'Road', author: 'Artist', live: false, time: 1, duration: 90, volume: 55,
+        ad: false, captions: [], caption: null, qualities: [], quality: 'auto', qualityLabel: '', rates: [1],
+        rate: 1, audioTracks: [], audioTrack: null, stableVolume: null, voiceBoost: null,
+      },
+    })
+    report(1)
+    webview.posted.length = 0
+    keys.press('playPause')
+    report(2)
+    keys.press('playPause')
+    expect(webview.posted).toEqual([
+      { type: site, command: { action: 'pause' } },
+      { type: site, command: { action: 'play' } },
+    ])
+    keys.stop()
+    disconnect()
+  })
+
+  it('delivers late related videos and background player shortcuts to the correct site', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost } = await import('./store')
+    const { play, setSite, useBilibili, useYouTube } = await import('../apps/youtube/youtube')
+    const { youtubePlayer } = await import('../apps/youtube/pauseWithGame')
+    const { bilibiliPlayer } = await import('../apps/youtube/bilibiliPlayer')
+    const disconnect = connectHost()
+    const video = (id: string) => ({
+      video: id, title: id, channel: 'A', avatar: null, thumbnail: null, duration: '', views: '', age: '', live: false,
+    })
+    play(video('yt'), false)
+    setSite('bilibili')
+    play(video('bili'), false)
+    const requests = webview.posted.flatMap((m) =>
+      (m.type === 'bilibili' || m.type === 'youtube') && m.command.action === 'related' ? [m.command.id] : [],
+    )
+    expect(requests).toHaveLength(2)
+    webview.send({ type: 'youtubeAnswer', id: requests[1], videos: [video('bili-next')] })
+    webview.send({ type: 'youtubeAnswer', id: requests[0], videos: [video('yt-next')] })
+    await Promise.resolve()
+    webview.posted.length = 0
+    youtubePlayer.setVolume(0.3)
+    youtubePlayer.skip(1)
+    expect(useYouTube.getState()).toMatchObject({ current: { video: 'yt-next' }, volume: 30, open: false })
+    expect(webview.posted.every((m) => m.type === 'youtube')).toBe(true)
+    setSite('youtube')
+    webview.posted.length = 0
+    bilibiliPlayer.setVolume(0.7)
+    bilibiliPlayer.skip(1)
+    expect(useBilibili.getState()).toMatchObject({ current: { video: 'bili-next' }, volume: 70, open: false })
+    expect(webview.posted.every((m) => m.type === 'bilibili')).toBe(true)
+    expect(useYouTube.getState().volume).toBe(30)
+    disconnect()
+  })
+
   it('keeps the instrument cluster count through other shortcuts, duplicates and a game restart', async () => {
     const webview = fakeWebView()
     vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
@@ -37,6 +152,39 @@ describe('connectHost', () => {
     webview.send({ ...toggle, count: 0 })
     webview.send(toggle)
     expect(useLive.getState().clusterToggles).toBe(1)
+    disconnect()
+  })
+
+  it.each([false, null])('clears QQ Music on logout or player close (%s), but keeps a loading queue', async (end) => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost } = await import('./store')
+    const { useQqMusic, playFrom } = await import('../apps/qq/qqMusic')
+    const disconnect = connectHost()
+    webview.send({ type: 'qqMusic', signedIn: true, avatar: 'avatar', playing: false })
+    playFrom(
+      null,
+      [
+        {
+          id: '1',
+          name: 'Track',
+          artist: '',
+          album: '',
+          albumId: null,
+          artistId: null,
+          image: null,
+          color: '#000',
+          duration: 60,
+          explicit: false,
+          number: null,
+        },
+      ],
+      0,
+    )
+    webview.send({ type: 'qqMusicPlayback', playback: null })
+    expect(useQqMusic.getState().playback?.tracks[0].id).toBe('1')
+    webview.send({ type: 'qqMusic', signedIn: end, avatar: null, playing: end })
+    expect(useQqMusic.getState()).toMatchObject({ signedIn: end, avatar: null, playback: null, nowPlaying: false })
     disconnect()
   })
 

@@ -325,8 +325,7 @@ fn apple_music_check(accounts: State<Accounts>) {
     accounts.0.apple_music.request(AccountAction::Check);
 }
 
-/// Signs KuGou Music in: the cab's own app comes up over the screen with its QR, as it does when the app is
-/// opened to sign in (`ui/src/cabin/apps/kugou`). Its account is its layer's; nothing opens on the desktop.
+/// Opens the layer's KuGou QR sign-in window on the desktop.
 #[tauri::command]
 fn kugou_sign_in(accounts: State<Accounts>) {
     accounts.0.kugou.request(AccountAction::SignIn);

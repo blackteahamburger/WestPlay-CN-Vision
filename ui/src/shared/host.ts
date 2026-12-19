@@ -357,9 +357,9 @@ export type HostMessage =
    * and none when there are none to tell. */
   | { type: 'nearby'; server: number | null; local: number | null; players: [number, number, number, number][] }
   /** Whether YouTube is signed in, and the picture to show for the player: nothing else of the account. */
-  | { type: 'youtubeAccount'; signedIn: boolean; avatar: string | null; name?: string; mid?: string | null }
+  | { type: 'youtubeAccount'; site?: 'youtube' | 'bilibili'; signedIn: boolean; avatar: string | null; name?: string; mid?: string | null }
   /** Whether Google's sign-in window is open on the PC's desktop. */
-  | { type: 'youtubeSignIn'; open: boolean }
+  | { type: 'youtubeSignIn'; site?: 'youtube' | 'bilibili'; open: boolean }
   /** The map the cab shows: its folder in WestPlay's maps (served at `https://westplay.maps/`), and when it
    * was built; `null` for none (none built yet). */
   | { type: 'map'; folder: string | null; built: number | null }
@@ -434,10 +434,8 @@ export type HostMessage =
   | { type: 'safariNoDownload'; tab: number }
   /** Whether any of Safari's pages plays sound. */
   | { type: 'safariPlaying'; playing: boolean }
-  /** The hidden NetEase player's answer to a question its page's layer asked (
-eteaseCommand's sk): the
-   * question's own name carries the payload ({type:'neteaseAnswer', id, account:{…}}); ailed when it had
-   * none. */
+  /** The NetEase player's reply to an `ask`. The payload uses the name of the question
+   * (`account`, for example), with `failed` set when there was no answer. */
   | { type: 'neteaseAnswer'; id: number; failed?: boolean }
   /** The web app's page's own field: whether one has the focus, the text it holds, and which selection it is (a
    * number that changes each time one takes the focus). */
@@ -556,8 +554,7 @@ export type PageMessage =
   | { type: 'qqMusic'; command: QqMusicCommand }
 
   /** A command for NetEase Cloud Music's hidden player (westplay_host::netease::Command): start it, sign
-   * out, or a question its page's layer asks (sk), answered in 
-eteaseAnswer with the same id. */
+   * out, or a question its page's layer asks (`ask`), answered in `neteaseAnswer` with the same id. */
   | { type: 'neteaseCommand'; command: NeteaseCommand }
 
   /** The page asks for NetEase Cloud Music's layer: its port, or `null` when it isn't running. */
@@ -1298,6 +1295,7 @@ export interface YouTubeState {
   duration: number
   volume: number
   ad: boolean
+  loginRequired?: boolean
   /** The video's captions (YouTube's id for each: `.en`, `a.en` automatic) and the one shown (`null`: none). */
   captions: { track: string; name: string }[]
   caption: string | null

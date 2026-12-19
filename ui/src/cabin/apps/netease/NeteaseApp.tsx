@@ -79,7 +79,7 @@ export function NeteaseApp() {
   const pages = views[tab]
 
   return (
-    <section className="app-panel ne-app" aria-label={text.apps.spotify}>
+    <section className="app-panel ne-app" aria-label={text.apps.netease}>
       <div className="ne-top">
         {pages.length > 0 && !typing ? (
           <button type="button" className="ne-round" aria-label={WORDS.back} onClick={goBack}>

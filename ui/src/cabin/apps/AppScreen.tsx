@@ -16,8 +16,10 @@ import { RadioApp } from './radio/RadioApp'
 import { SafariApp } from './safari/SafariApp'
 import { SettingsApp } from './settings/SettingsApp'
 import { WebApp } from './web/WebAppScreen'
+import { SpotifyApp } from './spotify/SpotifyApp'
+import { YouTubeMusicApp } from './youtubeMusic/YouTubeMusicApp'
 import { YouTubeApp } from './youtube/YouTubeApp'
-import { setDark, setSite } from './youtube/youtube'
+import { setDark, setSite, useVideoSite, type VideoSite } from './youtube/youtube'
 import { VehicleApp } from './vehicle/VehicleApp'
 import { TimetableApp } from './timetable/TimetableApp'
 import { WeatherApp } from './weather/WeatherApp'
@@ -88,22 +90,17 @@ function AppContent({ app }: { app: AppId }) {
     // Apple Music's own player, as WestPlay shipped it (westplay_host::apple_music).
     case 'music':
       return <MusicApp />
-    // The sites, whole, in the host's WebView under this page: NetEase Cloud Music, Bilibili, QQ Music,
-    // Douyin and Kugou Music (apps/web, westplay_host::webapp). Each keeps the id of the app it
-    // stands in for (the older app's slot, its icon and its name being the site's now).
-    case 'spotify':
-      // NetEase Cloud Music, drawn by the page itself (`apps/netease`): a self-drawn app over the
-    // local layer the app starts, in the slot Spotify used to have (as the site had).
-    return <NeteaseApp />
+    case 'netease':
+      return <NeteaseApp />
+    case 'bilibili':
     case 'youtube':
-      // Bilibili, drawn by YouTube's own app: its page, its search, its player controls. What
-      // answers it is Bilibili (crates/host bilibili.rs), whose page is hidden behind this one, as
-      // YouTube's is for YouTube.
-      return <BilibiliApp />
-    case 'youtubeMusic':
-      // QQ Music's own player (crates/host qq_music.rs, ui/src/cabin/apps/qq): WestPlay's drawn shell
-      // over a hidden page of the middle layer's own data.
+      return <VideoApp site={app} />
+    case 'qqMusic':
       return <QqApp />
+    case 'spotify':
+      return <SpotifyApp />
+    case 'youtubeMusic':
+      return <YouTubeMusicApp />
     case 'douyin':
       return <WebApp site="douyin" />
     case 'kugou':
@@ -112,7 +109,7 @@ function AppContent({ app }: { app: AppId }) {
       // words page. It stood as the site in the host's WebView before.
       return <KugouApp />
     case 'kuwo':
-      // Kuwo Music, drawn by the page itself (pps/kuwo): the same pattern as KuGou's — the local layer's
+      // Kuwo Music, drawn by the page itself (apps/kuwo): the same pattern as KuGou's — the local layer's
       // kuwo routes, this page's own Audio, NetEase's words page.
       return <KuwoApp />
     // The truck's own condition, from the game's telemetry.
@@ -138,25 +135,15 @@ function AppContent({ app }: { app: AppId }) {
   }
 }
 
-/**
- * Bilibili, in YouTube's own app: the same page, the same shelves, the same player controls. Its
- * commands go to Bilibili's hidden page (crates/host `bilibili.rs`) while it's open, and back to
- * YouTube's when it goes: one YouTube app draws both, its two sites told apart by `setSite`.
- */
-function BilibiliApp() {
-  // The look on the screen (state/hooks.ts `useLook`): Bilibili has no switch of its own, it
-  // follows the cab — dark with night falling, light in the day, in `auto` as in the settings.
+// Select the correct player before mounting its shelves and issuing any requests.
+function VideoApp({ site }: { site: VideoSite }) {
   const { appearance } = useLook()
-  // Set before the first render, so the page draws itself in Bilibili's look from the start (and
-  // its commands go to Bilibili's page).
-  const [ready] = useState(() => {
-    setSite('bilibili')
-    setDark(appearance === 'dark')
-    return true
-  })
-  useEffect(() => setDark(appearance === 'dark'), [appearance])
-  useEffect(() => () => setSite('youtube'), [])
-  return ready ? <YouTubeApp /> : null
+  const active = useVideoSite()
+  useLayoutEffect(() => {
+    setSite(site)
+    if (site === 'bilibili') setDark(appearance === 'dark')
+  }, [site, appearance])
+  return active === site ? <YouTubeApp key={site} /> : null
 }
 
 /**

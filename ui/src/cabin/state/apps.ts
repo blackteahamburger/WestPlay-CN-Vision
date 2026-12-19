@@ -3,10 +3,14 @@ import type { AppIconRole } from '../../shared/icons'
 /** Every app WestPlay knows, in Home grid order. */
 export const APP_IDS = [
   'maps',
+  'netease',
+  'bilibili',
+  'qqMusic',
+  // Douyin and Kugou Music: slots of their own, each its site's own page (apps/web).
+  'douyin',
+  'kugou',
+  'kuwo',
   'music',
-  'spotify',
-  'youtube',
-  'youtubeMusic',
   'player',
   'safari',
   'radio',
@@ -18,10 +22,9 @@ export const APP_IDS = [
   // The passenger timetable (apps/timetable): the coach's remaining legs, on a passenger job only.
   'timetable',
   'weather',
-  // Douyin and Kugou Music: slots of their own, each its site's own page (apps/web).
-  'douyin',
-  'kugou',
-  'kuwo',
+  'spotify',
+  'youtube',
+  'youtubeMusic',
   'settings',
 ] as const
 
@@ -36,6 +39,9 @@ export interface AppDefinition {
 export const APPS: Record<AppId, AppDefinition> = {
   maps: { id: 'maps', icon: 'maps' },
   music: { id: 'music', icon: 'music' },
+  netease: { id: 'netease', icon: 'netease' },
+  bilibili: { id: 'bilibili', icon: 'bilibili' },
+  qqMusic: { id: 'qqMusic', icon: 'qqMusic' },
   spotify: { id: 'spotify', icon: 'spotify' },
   youtube: { id: 'youtube', icon: 'youtube' },
   youtubeMusic: { id: 'youtubeMusic', icon: 'youtubeMusic' },

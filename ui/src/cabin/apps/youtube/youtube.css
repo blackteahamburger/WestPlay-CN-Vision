@@ -104,7 +104,10 @@
   overflow: hidden;
 }
 
+/* Keep every filter reachable on narrow screens at the largest text size. */
+.youtube-app:not(.bilibili-app) .yt-chips,
 .yt-chips.wrap {
+  flex: none;
   flex-wrap: wrap;
 }
 
@@ -537,6 +540,18 @@
   opacity: 0.45;
 }
 
+.yt-cover .yt-sign-in {
+  position: relative;
+  pointer-events: auto;
+  max-width: 85%;
+  padding: 14px 26px;
+  border-radius: 32px;
+  color: #111;
+  background: #fff;
+  font-size: calc(22px * var(--text-scale, 1));
+  font-weight: 500;
+}
+
 .yt-cover .yt-spinner,
 .yt-spinner.floating {
   position: relative;
@@ -630,6 +645,7 @@
 }
 
 .yt-player-bottom {
+  container-type: inline-size;
   bottom: 32px;
   display: flex;
   flex-direction: column;
@@ -698,6 +714,7 @@
 }
 
 .yt-time {
+  white-space: nowrap;
   font-size: calc(22px * var(--text-scale, 1));
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -706,6 +723,28 @@
 .yt-player .yt-volume {
   gap: 10px;
   padding-right: 24px;
+}
+
+/* On a narrow player the time and volume need their own row, especially at larger text sizes. */
+@container (max-width: 1120px) {
+  .yt-controls {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    justify-items: center;
+  }
+
+  .yt-controls .yt-time {
+    grid-area: 1 / 1 / 2 / 5;
+    font-size: min(5.5cqi, 22px * var(--text-scale, 1));
+  }
+
+  .yt-controls .yt-volume {
+    grid-area: 1 / 5 / 2 / 7;
+  }
+
+  .yt-controls .yt-spacer {
+    display: none;
+  }
 }
 
 .yt-player .yt-volume button {

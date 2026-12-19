@@ -44,9 +44,11 @@ import {
   setStableVolume,
   setVoiceBoost,
   setVolume,
+  signIn,
   stopVideo,
   toggleMute,
-  useYouTube,
+  useActiveVideo,
+  videoStore,
 } from './youtube'
 
 /** How long the controls stay after the last touch, ms. */
@@ -70,23 +72,24 @@ type Side = 'back' | 'forward'
  * until it plays, and YouTube's new controls, each in its own translucent shape, on a touch.
  */
 export function Player() {
-  const open = useYouTube((store) => store.open)
+  const open = useActiveVideo((store) => store.open)
   const app = useCabin((state) => state.navigation.route)
   const handedOver = useCabin((state) => state.truckScreen)
   // Going elsewhere (a shortcut, the Dashboard's widget) or handing the screen to the truck leaves the player;
   // the video plays on, and YouTube opens on it again.
   useEffect(() => {
-    if (open && (handedOver || app.kind !== 'app' || app.app !== 'youtube')) leavePlayer()
+    if (open && (handedOver || app.kind !== 'app' || app.app !== currentSite())) leavePlayer()
   }, [open, app, handedOver])
   return open ? <OpenPlayer /> : null
 }
 
 function OpenPlayer() {
   const text = useText()
-  const current = useYouTube((store) => store.current)
-  const state = useYouTube((store) => store.state)
-  const upNext = useYouTube((store) => store.upNext)
-  const playlist = useYouTube((store) => store.queue)
+  const current = useActiveVideo((store) => store.current)
+  const state = useActiveVideo((store) => store.state)
+  const upNext = useActiveVideo((store) => store.upNext)
+  const signingIn = useActiveVideo((store) => store.signingIn)
+  const playlist = useActiveVideo((store) => store.queue)
   const coming = comingUp({ queue: playlist, upNext, current })
   const [controls, setControls] = useState(true)
   const [queue, setQueue] = useState(false)
@@ -132,7 +135,7 @@ function OpenPlayer() {
   const bilibili = currentSite() === 'bilibili'
   // Its player page is always dark (its client's own, and the owner's ask: "播放页默认深色"), even when the
   // app's page around it is light.
-  const dark = useYouTube((store) => store.dark) || bilibili
+  const dark = useActiveVideo((store) => store.dark) || bilibili
 
   // Full screen (Bilibili's own): Esc gives the details back.
   useEffect(() => {
@@ -145,13 +148,17 @@ function OpenPlayer() {
   }, [full])
 
   // The part of its series playing (its own `?p=`): what 选集 asks for.
-  const part = useYouTube((store) => store.part)
+  const part = useActiveVideo((store) => store.part)
 
   // The volume, shown on the picture while it's changed by the wheel or the arrow keys (as its player shows it).
   const [volumeHint, setVolumeHint] = useState<number | null>(null)
   const hintTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const touch = () => {
+    touched.current = performance.now()
+    setControls(true)
+  }
   const nudgeVolume = (delta: number) => {
-    const now = useYouTube.getState()
+    const now = videoStore().getState()
     const level = Math.round(Math.min(100, Math.max(0, (now.muted ? 0 : now.volume) + delta)))
     setVolume(level)
     holdControls()
@@ -180,12 +187,15 @@ function OpenPlayer() {
   // player is one pane of its page (the details beside it), so the picture takes the left of the area there.
   // Laid out first (`useLayoutEffect`): the pane has its size by then, and the first show isn't a zero box.
   useLayoutEffect(() => {
+    let retry: number | undefined
     const place = () => {
+      if (retry !== undefined) cancelAnimationFrame(retry)
+      retry = undefined
       const area = document.querySelector(bilibili ? '.yt-stage' : '.carplay')?.getBoundingClientRect()
       // Not laid out yet (or nothing to place): asked again next frame.
       if (!area || area.width < 2 || area.height < 2) {
-        const again = requestAnimationFrame(place)
-        return () => cancelAnimationFrame(again)
+        if (retry === undefined) retry = requestAnimationFrame(place)
+        return
       }
       const scale = window.devicePixelRatio
       command({
@@ -194,7 +204,7 @@ function OpenPlayer() {
         y: Math.round(area.top * scale),
         width: Math.round(area.width * scale),
         height: Math.round(area.height * scale),
-      })
+      }, bilibili ? 'bilibili' : 'youtube')
     }
     // Once now, and once more after the first paint (a font, a row of details, changes the pane's size).
     const first = requestAnimationFrame(place)
@@ -202,6 +212,7 @@ function OpenPlayer() {
     // Bilibili's pane is its own element (the details beside it change its width), so it's watched too.
     const stop = followArea(place, document.querySelector('.yt-stage') ?? undefined)
     return () => {
+      if (retry !== undefined) cancelAnimationFrame(retry)
       cancelAnimationFrame(first)
       clearTimeout(second)
       stop()
@@ -228,10 +239,6 @@ function OpenPlayer() {
   const buffering = mine && started === current?.video && state.state === 3
 
   // The controls go after a while, unless paused, ended, or showing Up next or a menu.
-  const touch = () => {
-    touched.current = performance.now()
-    setControls(true)
-  }
   useEffect(() => {
     if (!controls || !playing || queue || menu) return
     const timer = setTimeout(() => setControls(false), CONTROLS_MS)
@@ -246,7 +253,8 @@ function OpenPlayer() {
   }, [ended, current])
 
   if (!current) return null
-  const cover = started !== current.video
+  const loginRequired = !bilibili && mine && state.loginRequired
+  const cover = loginRequired || started !== current.video
   if (bilibili) {
     const previous = previousVideo()
     const quality = mine && state?.qualityLabel ? biliQuality(state.qualityLabel) : '自动'
@@ -462,10 +470,16 @@ function OpenPlayer() {
       {cover && (
         <div className="yt-cover">
           {current.thumbnail && <img referrerPolicy="no-referrer" src={current.thumbnail} alt="" />}
-          <div className="yt-spinner large" role="progressbar" />
+          {loginRequired ? (
+            <button type="button" className="yt-sign-in" onClick={signIn} disabled={signingIn}>
+              {signingIn ? text.youtube.finishOnPc : `${text.youtube.signIn} YouTube`}
+            </button>
+          ) : (
+            <div className="yt-spinner large" role="progressbar" />
+          )}
         </div>
       )}
-      {buffering && <div className="yt-spinner large floating" role="progressbar" />}
+      {!loginRequired && buffering && <div className="yt-spinner large floating" role="progressbar" />}
       {skip && (
         <div key={skip.at} className={`yt-skip ${skip.side}`} aria-live="polite">
           <span className="yt-skip-arrows" aria-hidden="true">
@@ -650,7 +664,9 @@ function BilibiliDetails({
     setFailed(false)
     ask({ action: 'detail', video: video.video })
       .then((answer) => {
-        if (live) setDetail(answer.detail ?? null)
+        if (!live) return
+        setDetail(answer.detail ?? null)
+        setFailed(Boolean(answer.failed || !answer.detail))
       })
       .catch(() => live && setFailed(true))
     return () => {
@@ -663,30 +679,33 @@ function BilibiliDetails({
   const [comments, setComments] = useState<YouTubeComment[]>([])
   const [more, setMore] = useState<string | null>(null)
   const [commentsState, setCommentsState] = useState<'loading' | 'done' | 'failed'>('loading')
+  const commentsVersion = useRef(0)
   useEffect(() => {
     if (tab !== 'comments') return
-    let live = true
+    const version = ++commentsVersion.current
     setComments([])
     setMore(null)
     setCommentsState('loading')
     ask({ action: 'comments', video: video.video, sort })
       .then((answer) => {
-        if (!live) return
+        if (version !== commentsVersion.current) return
         setComments(answer.failed ? [] : (answer.comments ?? []))
         setMore(answer.failed ? null : (answer.more ?? null))
         setCommentsState(answer.failed ? 'failed' : 'done')
       })
-      .catch(() => live && setCommentsState('failed'))
+      .catch(() => version === commentsVersion.current && setCommentsState('failed'))
     return () => {
-      live = false
+      commentsVersion.current = version + 1
     }
   }, [tab, sort, video.video])
   const more_comments = () => {
-    if (!more) return
+    if (!more || commentsState === 'loading') return
+    const version = commentsVersion.current
     setCommentsState('loading')
     ask({ action: 'comments', video: video.video, sort, more }).then((answer) => {
+      if (version !== commentsVersion.current) return
       setComments((now) => [...now, ...(answer.comments ?? [])])
-      setMore(answer.failed ? null : (answer.more ?? null))
+      if (!answer.failed) setMore(answer.more ?? null)
       setCommentsState(answer.failed ? 'failed' : 'done')
     })
   }
@@ -864,8 +883,8 @@ function BilibiliDetails({
 
 /** Where the video is, between YouTube's reports: run on by the clock while it plays. */
 function usePosition(): { time: number; duration: number } {
-  const state = useYouTube((store) => store.state)
-  const at = useYouTube((store) => store.stateAt)
+  const state = useActiveVideo((store) => store.state)
+  const at = useActiveVideo((store) => store.stateAt)
   const [now, setNow] = useState(() => performance.now())
   const playing = state?.state === 1
   useEffect(() => {
@@ -884,7 +903,7 @@ function usePosition(): { time: number; duration: number } {
 /** The red bar: what's played, with its dot; a press seeks there. */
 function Progress() {
   const { time, duration } = usePosition()
-  const live = useYouTube((store) => store.state?.live ?? false)
+  const live = useActiveVideo((store) => store.state?.live ?? false)
   const played = duration > 0 && !live ? (time / duration) * 100 : live ? 100 : 0
   return (
     <div
@@ -915,8 +934,8 @@ function Time() {
  * to a level). */
 function Volume({ onTouch }: { onTouch(): void }) {
   const text = useText()
-  const volume = useYouTube((store) => store.volume)
-  const muted = useYouTube((store) => store.muted)
+  const volume = useActiveVideo((store) => store.volume)
+  const muted = useActiveVideo((store) => store.muted)
   const shown = muted ? 0 : volume
   // Where the pointer is along the slider, as a volume.
   const at = (slider: HTMLElement, x: number) => {
@@ -949,7 +968,7 @@ function Volume({ onTouch }: { onTouch(): void }) {
           setVolume(at(slider, event.clientX))
           const drag = (move: PointerEvent) => {
             const next = Math.round(at(slider, move.clientX))
-            if (next !== useYouTube.getState().volume || useYouTube.getState().muted) setVolume(next)
+            if (next !== videoStore().getState().volume || videoStore().getState().muted) setVolume(next)
             onTouch()
           }
           const release = () => {
@@ -1028,7 +1047,7 @@ function Choices<T extends string | number | null>({
 /** The captions' choices (the CC button's): off, or one of the video's tracks. */
 function CaptionsMenu({ onChosen }: { onChosen(): void }) {
   const text = useText()
-  const state = useYouTube((store) => store.state)
+  const state = useActiveVideo((store) => store.state)
   if (!state) return null
   return (
     <div className="yt-sheet" role="menu" aria-label={text.youtube.captions}>
@@ -1062,8 +1081,8 @@ function speedName(rate: number, normal: string): string {
  */
 function SettingsMenu({ onChosen, start }: { onChosen(): void; start?: 'quality' | 'speed' }) {
   const text = useText()
-  const state = useYouTube((store) => store.state)
-  const quality = useYouTube((store) => store.quality)
+  const state = useActiveVideo((store) => store.state)
+  const quality = useActiveVideo((store) => store.quality)
   const [page, setPage] = useState<'quality' | 'speed' | 'audio' | null>(start ?? null)
   if (!state) return null
   const qualities = [
