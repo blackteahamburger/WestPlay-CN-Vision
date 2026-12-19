@@ -1277,6 +1277,10 @@ pub struct Bilibili {
 }
 
 impl Bilibili {
+    pub fn view(&self) -> &OffscreenWebView {
+        &self.view
+    }
+
     /// Opens Bilibili in a hidden WebView of `stage`'s frame (`width` x `height`), under the cabin page.
     pub fn start(stage: &Stage, width: u32, height: u32, user_data: &Path) -> Result<Self, webview::Error> {
         let view = OffscreenWebView::new(stage, width, height, user_data)?;

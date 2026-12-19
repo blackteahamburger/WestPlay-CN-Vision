@@ -51,7 +51,14 @@ export function NeteaseApp() {
   const [query, setQuery] = useState('')
   const typing = useKeyboard((state) => state.field?.id === FIELD)
   // The layer's port (the host's answer): asked once, as the app opens.
-  useEffect(() => followLayerPort(), [])
+  useEffect(
+    () =>
+      followLayerPort((signedIn) => {
+        const account = useNetease.getState().account
+        if (account && signedIn !== account.signedIn) void refreshAccount()
+      }),
+    [],
+  )
   // The element's own word on what it's doing: `timeupdate` is what moves the bar. Without this it was
   // never subscribed — a song played, and the app had no idea where in it (the bar sat at 0:00; owner
   // 2026-11-20), nor when one ended or couldn't play at all.

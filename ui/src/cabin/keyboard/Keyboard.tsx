@@ -139,7 +139,7 @@ export function Keyboard() {
                   shiftOn={keys.layer === 'letters' && keys.shift !== 'off'}
                   language={keys.language}
                 />
-                {key.kind === 'char' && held === id && (
+                {!field?.private && key.kind === 'char' && held === id && (
                   <span className="key-bubble" aria-hidden>
                     <KeyFace
                       face={key}

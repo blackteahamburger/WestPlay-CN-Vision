@@ -59,8 +59,7 @@ const SERVICES: Record<
     signingIn: (status) => status?.appleMusicSigningIn ?? false,
     words: (words) => words.appleMusic,
   },
-  // Its account is its own layer's (the same one KuGou's QR comes from): signing in opens the layer's own
-  // page in a window on the desktop, and the app in the cab is signed in with it.
+  // The official Kuwo dialog signs the shared player in for both interfaces.
   kuwo: {
     name: '酷我音乐',
     app: 'kuwo',

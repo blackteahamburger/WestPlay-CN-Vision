@@ -836,40 +836,10 @@
   font-weight: 680;
 }
 
-.kw-login-tabs {
-  display: flex;
-  gap: 6px;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--kw-base);
-  border: 1px solid var(--kw-line);
-}
-
-.kw-login-tabs button {
-  flex: 1;
-  padding: 8px 0;
-  border-radius: 999px;
-  font-size: var(--kw-type-small);
-  color: var(--kw-dim);
-  text-align: center;
-}
-
-.kw-login-tabs button.on {
-  color: #041018;
-  font-weight: 650;
-  background: var(--kw-blue);
-}
-
 .kw-login-in {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.kw-login-row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
 }
 
 .kw-field {
@@ -888,41 +858,6 @@
 
 .kw-field:focus {
   border-color: var(--kw-blue);
-}
-
-.kw-captcha {
-  flex: none;
-  width: 116px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  border-radius: var(--kw-corner);
-  font-size: var(--kw-type-caption);
-  color: var(--kw-dim);
-  background: #fff;
-}
-
-.kw-captcha img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.kw-send {
-  flex: none;
-  padding: 11px 16px;
-  border-radius: var(--kw-corner);
-  font-size: var(--kw-type-small);
-  color: var(--kw-text);
-  background: var(--kw-raised-2);
-  border: 1px solid var(--kw-line);
-  white-space: nowrap;
-}
-
-.kw-send:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .kw-login-go {

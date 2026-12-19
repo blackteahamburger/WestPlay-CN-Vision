@@ -119,10 +119,6 @@ export interface Account {
 }
 
 export const accountInfo = () => ask<{ ok: boolean; account: Account }>('/kugou/health')
-/** A fresh login QR: KuGou's own key and the picture it drew (`data:` url). */
-export const qrStart = () => ask<{ key: string; image: string }>('/kugou/qr')
-/** 0 expired, 1 waiting, 2 scanned, 4 signed in (its answer then carries the account). */
-export const qrCheck = (key: string) => ask<{ status: number; account: Account }>(`/kugou/qr/check?key=${encodeURIComponent(key)}`)
 export const signOut = () => ask<{ ok: boolean }>('/kugou/signout')
 
 export const bookTags = () => ask<{ tags: BookTag[] }>('/kugou/audiobook/tags')
@@ -213,9 +209,7 @@ interface KuGouState {
   favoritesMore: boolean
   favoritesNote: string
 
-  /** The account (empty until a QR is scanned), and the sign-in panel's own state. */
   account: Account
-  login: { open: boolean; key: string; image: string; status: number; busy: boolean }
 
   playback: Playback | null
   sound: SoundState
@@ -250,10 +244,6 @@ interface KuGouState {
   openAudiobook(book: Book): Promise<void>
   /** 我的收藏 (the account's playlists; it asks for a sign-in first when there is none). */
   openFavorites(): Promise<void>
-  /** The sign-in panel: a fresh QR, its state, and its own close. */
-  startLogin(): Promise<void>
-  checkLogin(): Promise<void>
-  closeLogin(): void
   signOutAccount(): Promise<void>
   /** Who the layer says is signed in (the account is kept across runs). */
   loadAccount(): Promise<void>
@@ -500,7 +490,6 @@ export const useKuGou = create<KuGouState>((set, get) => ({
   favoritesNote: '',
 
   account: { signedIn: false, nickname: '', avatar: '', userId: 0 },
-  login: { open: false, key: '', image: '', status: 0, busy: false },
 
   playback: null,
   sound: 'idle',
@@ -602,39 +591,10 @@ export const useKuGou = create<KuGouState>((set, get) => ({
         favorites: [],
         favoritesMore: false,
         loading: false,
-        // 20010 is the service saying nobody is signed in: the page asks for the QR itself.
+        // 20010 asks the user to sign in again.
         favoritesNote: /20010/.test(said) ? 'signin' : 'layer',
       })
     }
-  },
-
-  async startLogin() {
-    set({ login: { ...get().login, open: true, busy: true, status: 1 } })
-    try {
-      const answer = await qrStart()
-      set({ login: { open: true, key: answer.key, image: answer.image, status: 1, busy: false } })
-    } catch {
-      set({ login: { open: false, key: '', image: '', status: 0, busy: false } })
-    }
-  },
-
-  async checkLogin() {
-    const login = get().login
-    if (!login.key) return
-    try {
-      const answer = await qrCheck(login.key)
-      set({ account: answer.account, login: { ...login, status: answer.status } })
-      if (answer.status === 4) {
-        set({ login: { ...get().login, open: false } })
-        if (get().view.kind === 'favorites') void get().openFavorites()
-      }
-    } catch {
-      // A poll that didn't answer is not a dead QR: the next one will tell.
-    }
-  },
-
-  closeLogin() {
-    set({ login: { open: false, key: '', image: '', status: 0, busy: false } })
   },
 
   async signOutAccount() {
@@ -649,7 +609,13 @@ export const useKuGou = create<KuGouState>((set, get) => ({
   async loadAccount() {
     try {
       const answer = await accountInfo()
-      set({ account: answer.account })
+      const account = answer.account
+      const changed = account.userId !== get().account.userId
+      if (changed) set({ account, favorites: [], favoritesNote: '' })
+      else set({ account })
+      if (account.signedIn && get().view.kind === 'favorites' && (changed || get().favoritesNote === 'signin')) {
+        void get().openFavorites()
+      }
     } catch {
       // No layer, no account card: the app still plays as a guest.
     }

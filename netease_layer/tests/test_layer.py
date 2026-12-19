@@ -7,9 +7,198 @@ actually returns. The live calls are in `test_live.py`, which needs the network 
 `NETEASE_LIVE=1` is set.
 """
 
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
+from contextlib import closing
+from http.client import HTTPConnection
+from pathlib import Path
+from threading import Timer
+from urllib.parse import parse_qs, urlsplit
 
-from netease_layer import api, crypto, server
+from netease_layer import __main__, api, crypto, kugou, server
+
+
+class SignOutTests(unittest.TestCase):
+    def test_sign_out_is_persistent_before_the_next_save_interval(self):
+        with tempfile.TemporaryDirectory() as state:
+            path = Path(state) / __main__.STATE_FILE
+            account = {"cookie": "MUSIC_U=test", "nickname": "fixture", "userId": 1}
+            path.write_text(json.dumps(account), encoding="utf-8")
+            with subprocess.Popen(
+                [sys.executable, "-B", "-m", "netease_layer", "--port", "0", "--state", state],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            ) as layer:
+                timeout = Timer(20, layer.kill)
+                timeout.start()
+                try:
+                    port = json.loads(layer.stdout.readline())["port"]
+                    for method, route, expected in (
+                        ("GET", "/api/health", {"signedIn": True}),
+                        ("POST", "/api/signout", {"ok": True}),
+                        ("GET", "/api/health", {"signedIn": False}),
+                    ):
+                        with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+                            connection.request(method, route)
+                            reply = json.loads(connection.getresponse().read())
+                            for key, value in expected.items():
+                                self.assertEqual(reply[key], value)
+                    self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"cookie": "", "nickname": "", "userId": 0})
+                finally:
+                    layer.stdin.close()
+                    try:
+                        layer.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        layer.kill()
+                        raise
+                    finally:
+                        timeout.cancel()
+
+
+class BundledServiceTests(unittest.TestCase):
+    def test_all_three_services_and_official_sign_in_pages(self):
+        # An older bundle answered NetEase health yet returned 404 for every Kuwo request.
+        with tempfile.TemporaryDirectory() as state, subprocess.Popen(
+            [sys.executable, "-B", "-m", "netease_layer", "--port", "0", "--state", state],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as layer:
+            # Keep the build bounded if the staged interpreter starts but never announces its port.
+            timeout = Timer(25, layer.kill)
+            timeout.start()
+            try:
+                ready = json.loads(layer.stdout.readline())
+                self.assertTrue(ready["ok"])
+                for route in ("/api/health", "/kugou/health", "/kuwo/health", "/kuwo/login", "/kugou/login"):
+                    with self.subTest(route=route):
+                        self.check_route(ready["port"], route)
+                self.check_kugou_session(ready["port"])
+            finally:
+                layer.stdin.close()
+                try:
+                    layer.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    layer.kill()
+                    raise
+                finally:
+                    timeout.cancel()
+
+    def check_kugou_session(self, port):
+        def request(method, route, session=None, **headers):
+            with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+                body = json.dumps({"cookie": session}) if session is not None else None
+                connection.request(method, "/kugou/" + route, body, {"Content-Type": "application/json", **headers})
+                response = connection.getresponse()
+                data = response.read()
+                self.assertNotIn(b"sample-token", data)
+                return response.status, json.loads(data)
+
+        session = "KugooID=7&NickName=%u6B4C%u8FF7&t=sample-token=="
+        self.assertEqual(request("GET", "cookie?cookie=ignored")[0], 403)
+        self.assertEqual(request("POST", "cookie", session, Origin="https://example.test")[0], 403)
+        self.assertEqual(request("POST", "cookie", "KugooID=7&t=")[0], 400)
+        self.assertFalse(request("GET", "health")[1]["signedIn"])
+        self.assertEqual(request("POST", "cookie", session), (200, {"signedIn": True}))
+        self.assertEqual(request("POST", "cookie", "KugooID=0&t=none")[0], 400)
+        account = request("GET", "health")[1]["account"]
+        self.assertEqual(account, {"userId": 7, "nickname": "歌迷", "avatar": "", "signedIn": True})
+        self.assertEqual(request("POST", "signout")[0], 200)
+        self.assertFalse(request("GET", "health")[1]["signedIn"])
+
+    def check_route(self, port, route):
+        with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+            connection.request("GET", route)
+            response = connection.getresponse()
+            body = response.read()
+            if route.endswith("/login"):
+                self.assertEqual(response.status, 303)
+                expected = "https://www.kugou.com/" if route == "/kugou/login" else "https://www.kuwo.cn/"
+                self.assertEqual(response.getheader("Location"), expected)
+                self.assertEqual(body, b"")
+            else:
+                self.assertEqual(response.status, 200)
+                self.assertTrue(json.loads(body)["ok"])
+
+
+class KuGouSessionTests(unittest.TestCase):
+    def setUp(self):
+        # Only these tests use mock. The bundled Windows runtime lacks asyncio's _overlapped.
+        from unittest.mock import patch
+
+        self.patch_object = patch.object
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        for key, value in (("_account", kugou.account()), ("_account_file", "")):
+            item = self.patch_object(kugou, key, value)
+            item.start()
+            self.addCleanup(item.stop)
+        kugou.configure(self.folder)
+
+    def old_login(self):
+        saved = {"userid": 7, "token": "test-legacy"}
+        (Path(self.folder) / "kugou-account.json").write_text(json.dumps(saved), encoding="utf-8")
+        kugou.configure(self.folder)
+
+    def check_client(self, appid, plat):
+        with self.patch_object(kugou, "_open", return_value={"status": 1, "data": [], "url": ["test"]}) as request:
+            kugou.favourites()
+            kugou._acct_url("test")
+            self.assertEqual(request.call_count, 2)
+            queries = [parse_qs(urlsplit(call.args[0].full_url).query) for call in request.call_args_list]
+            self.assertEqual(queries[0]["plat"], [str(plat)])
+            for query in queries:
+                self.assertEqual(query["appid"], [str(appid)])
+                self.assertEqual("srcappid" in query, appid == 1014)
+        self.assertNotIn("token", str(kugou.account_public()))
+
+    def test_official_login_and_playback_keep_the_web_client_across_restarts(self):
+        self.assertTrue(kugou.take_session("KugooID=7&t=sample"))
+        self.check_client(1014, 4)
+        kugou._account["appid"] = 1005
+        kugou.configure(self.folder)
+        self.check_client(1014, 4)
+        kugou.forget()
+        self.assertFalse(kugou.signed_in())
+
+    def test_original_qr_accounts_keep_their_client(self):
+        self.old_login()
+        self.check_client(1005, 1)
+
+    def test_unmarked_web_account_migrates_only_after_a_successful_read(self):
+        self.old_login()
+        mismatch = kugou.KuGouError("wrong client", 20017)
+        with self.patch_object(kugou, "_gateway", side_effect=[mismatch, {"status": 0}]):
+            with self.assertRaises(kugou.KuGouError):
+                kugou.favourites()
+        self.assertEqual(kugou.account()["appid"], 1005)
+        with self.patch_object(kugou, "_gateway", side_effect=[mismatch, {"status": 1, "data": [{"listid": 9}]}]):
+            self.assertEqual(kugou.favourites()["playlists"][0]["id"], "9")
+        kugou.configure(self.folder)
+        self.check_client(1014, 4)
+
+    def test_web_login_never_retries_a_refusal_as_a_different_client(self):
+        self.assertTrue(kugou.take_session("KugooID=7&t=sample"))
+        with self.patch_object(kugou, "_gateway", side_effect=kugou.KuGouError("refused", 20017)) as gateway:
+            with self.assertRaises(kugou.KuGouError):
+                kugou.favourites()
+            gateway.assert_called_once()
+        self.assertEqual(kugou.account()["appid"], 1014)
+
+    def test_late_response_cannot_restore_a_signed_out_account(self):
+        self.old_login()
+
+        def respond(*args, **kwargs):
+            kugou.forget()
+            return {"status": 1, "data": [{"listid": 9}]}
+
+        with self.patch_object(kugou, "_gateway", side_effect=respond):
+            with self.assertRaises(kugou.KuGouError):
+                kugou.favourites()
+        self.assertFalse(kugou.signed_in())
 
 
 class CryptoTests(unittest.TestCase):
@@ -78,7 +267,7 @@ class FlattenTests(unittest.TestCase):
         self.assertEqual(got["translation"], "")
 
     def test_a_url_answer_says_when_there_is_no_right_to_the_song(self):
-        got = server._url_answer({"data": [{"url": None, "code": -110}]})
+        got = server._url_answer({"data": [{"url": None, "code": -110}]}, 8788)
         self.assertEqual(got["url"], "")
         self.assertEqual(got["code"], -110)
 

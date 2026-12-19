@@ -23,6 +23,19 @@ afterEach(() => {
 })
 
 describe('connectHost', () => {
+  it('reports desktop KuGou changes without loading the music player', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useLive } = await import('./store')
+    const disconnect = connectHost()
+    expect(useLive.getState().kugouSignedIn).toBeNull()
+    for (const signedIn of [true, false]) {
+      webview.send({ type: 'kugouAccount', signedIn })
+      expect(useLive.getState().kugouSignedIn).toBe(signedIn)
+    }
+    disconnect()
+  })
+
   it('routes account and sign-in reports to the service that sent them, even off screen', async () => {
     const webview = fakeWebView()
     vi.stubGlobal('window', { chrome: { webview: webview.bridge } })

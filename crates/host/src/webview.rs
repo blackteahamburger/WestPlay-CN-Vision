@@ -511,6 +511,11 @@ impl Stage {
         if on_top { children.InsertAtTop(&view.root) } else { children.InsertAtBottom(&view.root) }
     }
 
+    /// Keep the cabin's controls and pointer above a sign-in page, and any players below it.
+    pub fn add_below(&self, view: &OffscreenWebView, cabin: &OffscreenWebView) -> windows::core::Result<()> {
+        self.page.Children()?.InsertBelow(&view.root, &cabin.root)
+    }
+
     /// Takes a WebView's visual off the frame (before it's dropped).
     pub fn remove(&self, view: &OffscreenWebView) -> windows::core::Result<()> {
         self.page.Children()?.Remove(&view.root)
@@ -868,9 +873,8 @@ impl OffscreenWebView {
             };
             let host = host_of(&address);
             if success.as_bool() {
-                // The whole address, path and all: which page a navigation landed on is what a series' 选集
-                // turns on (an episode's page reports its season, so only the address says which plays).
-                log!("[{name}] page loaded ({host}) {}", address.split('#').next().unwrap_or(&address));
+                // A provider callback can carry a one-time login code in the address.
+                log!("[{name}] page loaded ({host})");
             } else {
                 let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                 // SAFETY: as above; `status` is a local it writes.
@@ -932,7 +936,7 @@ impl OffscreenWebView {
             };
             // That address (no page of its own: this one, at it). Anything else (a `javascript:` link, a file)
             // is dropped.
-            crate::log!("webapp: new window asked for: {uri}");
+            crate::log!("webapp: new window asked for: {}", host_of(&uri));
             if uri.starts_with("https://") || uri.starts_with("http://") {
                 // SAFETY: the WebView is the event's, alive through the callback; the address lives through the
                 // call.
@@ -958,7 +962,7 @@ impl OffscreenWebView {
                 args.Uri(&mut uri)?;
                 CoTaskMemPWSTR::from(uri).to_string()
             };
-            crate::log!("webapp: page going to: {uri}");
+            crate::log!("webapp: page going to: {}", host_of(&uri));
             Ok(())
         }));
         let mut token = 0;
@@ -1204,7 +1208,6 @@ impl OffscreenWebView {
 
     /// Mutes the WebView's sound where it leaves for the PC's speakers (its page still makes it: what the
     /// page measures of it is as it was).
-    #[cfg(test)]
     pub fn set_muted(&self, muted: bool) -> windows::core::Result<()> {
         use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
         // SAFETY: the WebView is alive as long as `self`; a plain value.
@@ -1458,9 +1461,11 @@ fn failure_of(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> Option<Failure> {
 }
 
 /// A page's address as the log gives it: only its host (`https://www.youtube.com/watch?v=…` → `www.youtube.com`).
-fn host_of(address: &str) -> &str {
-    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
-    rest.split(['/', '?', '#']).next().unwrap_or("")
+pub(crate) fn host_of(address: &str) -> &str {
+    let Some((_, rest)) = address.split_once("://") else {
+        return if address == "about:blank" { address } else { "" };
+    };
+    rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("")
 }
 
 /// Why a page didn't load, as WebView2 says it.

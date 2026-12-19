@@ -788,6 +788,10 @@ function stopPolling(): void {
 export async function refreshAccount(): Promise<void> {
   try {
     const account = await askAccount()
+    if (!account.signedIn && useNetease.getState().account?.signedIn) {
+      forgetAccount()
+      return
+    }
     useNetease.setState({ account })
     // Signing in (or out) changes whose 我喜欢的音乐 it is: the hearts are read again with the account.
     void refreshLiked()
@@ -895,15 +899,22 @@ export async function toggleLiked(id: number): Promise<void> {
 export async function signOut(): Promise<void> {
   closeSignIn()
   try {
-    await signOutAtLayer()
+    if (!(await signOutAtLayer()).ok) return
   } catch {
     // The layer didn't answer: it says whose the account still is on the next look.
     return
   }
-  useNetease.setState({
+  forgetAccount()
+}
+
+function forgetAccount(): void {
+  useNetease.setState((state) => ({
     account: { signedIn: false, nickname: '', userId: 0, picture: '', vip: false },
+    views: { ...state.views, mine: [] },
+    liked: [],
+    liking: [],
     heart: false,
-  })
+  }))
   heartLiked = []
   heartNew = []
   heartRecent = []

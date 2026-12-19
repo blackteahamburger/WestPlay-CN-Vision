@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest'
 import appleMusic from '../../crates/host/src/apple_music.js?raw'
 import appleMusicSignIn from '../../crates/host/src/apple_music_sign_in.js?raw'
 import bilibili from '../../crates/host/src/bilibili.js?raw'
+import bilibiliSignIn from '../../crates/host/src/bilibili_sign_in.js?raw'
 import qqMusic from '../../crates/host/src/qq_music.js?raw'
+import qqSignIn from '../../crates/host/src/qq_music_sign_in.js?raw'
+import neteaseSignIn from '../../crates/host/src/netease_sign_in.js?raw'
+import kugouSignIn from '../../crates/host/src/kugou_sign_in.js?raw'
+import kuwoSignIn from '../../crates/host/src/kuwo_sign_in.js?raw'
+import loginField from '../../crates/host/src/safari/login_field.js?raw'
 import cabSound from '../../crates/host/src/cab_sound.js?raw'
 import radioHls from '../../crates/host/src/radio_hls.js?raw'
 import radio from '../../crates/host/src/radio.js?raw'
@@ -24,6 +30,11 @@ const AS_RUN: Record<string, string[]> = {
   'YouTube Music': [cabSound, youtubeMusic],
   Spotify: [cabSound, spotify],
   "Apple Music's sign-in": [appleMusicSignIn],
+  'Bilibili sign-in': [loginField, bilibiliSignIn],
+  'KuGou sign-in': [loginField, kugouSignIn],
+  'Kuwo sign-in': [loginField, kuwoSignIn],
+  'NetEase sign-in': [neteaseSignIn],
+  'QQ Music sign-in': [loginField, qqSignIn],
   // The web app's sites (Bilibili, QQ Music, NetEase Cloud Music): the truck speakers' script
   // first too (the site's sound through them, where the browser lets it), then the host's own.
   'Web app': [cabSound, webapp],
@@ -133,6 +144,57 @@ describe("the players' page scripts", () => {
   for (const [player, parts] of Object.entries(AS_RUN)) {
     it(`compile for ${player}`, () => {
       expect(() => new Function(parts.join('\n'))).not.toThrow()
+    })
+  }
+})
+
+describe('the official sign-in pages', () => {
+  const sites = [
+    { host: 'music.163.com', script: neteaseSignIn, selector: '.m-tophead [data-action="login"]', cookie: 'MUSIC_U=test' },
+    { host: 'y.qq.com', script: qqSignIn, selector: '.mod_top_login .top_login__link', cookie: 'qm_keyst=test' },
+    { host: 'www.kugou.com', script: kugouSignIn, selector: '.cmhead1_d5._login', cookie: '' },
+    { host: 'www.kuwo.cn', script: kuwoSignIn, selector: '.head .reg_text span', cookie: '' },
+  ]
+  for (const { host, script, selector, cookie } of sites) {
+    it(`opens ${host}'s own form once, after the page is ready`, () => {
+      const reports: unknown[] = []
+      let clicks = 0
+      const button = { textContent: '登录', onclick: false, click: () => clicks++ }
+      const page = { top: null as unknown, chrome: { webview: { postMessage: (m: unknown) => reports.push(m) } } }
+      page.top = page
+      const callbacks: Array<() => void> = []
+      const doc = {
+        readyState: 'loading',
+        cookie: '',
+        querySelector: (q: string) => q === selector ? button : null,
+        addEventListener: (_: string, cb: () => void) => callbacks.push(cb),
+      }
+      const run = new Function('window', 'document', 'location', 'setInterval', 'clearInterval', script)
+      const load = (name: string) =>
+        run(page, doc, new URL(`https://${name}/`), (cb: () => void) => callbacks.push(cb), () => {})
+      const tick = () => callbacks.forEach((cb) => cb())
+      load('example.test')
+      expect(callbacks).toHaveLength(0)
+      page.top = {}
+      load(host)
+      expect(callbacks).toHaveLength(0)
+      page.top = page
+      load(host)
+      tick()
+      expect(clicks).toBe(0)
+      doc.readyState = 'interactive'
+      tick()
+      if (host === 'y.qq.com' || host === 'www.kugou.com') expect(clicks).toBe(0)
+      button.onclick = true
+      doc.readyState = 'complete'
+      tick()
+      tick()
+      expect(clicks).toBe(1)
+      expect(reports).toEqual([])
+      doc.cookie = cookie
+      tick()
+      tick()
+      expect(reports).toEqual(cookie ? [{ signedIn: true }] : [])
     })
   }
 })

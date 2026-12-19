@@ -74,22 +74,6 @@ async function ask<T>(route: string): Promise<T> {
   return (await answer.json()) as T
 }
 
-async function post<T>(route: string, body: unknown): Promise<T> {
-  let answer: Response
-  try {
-    answer = await fetch(layerBase() + route, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT),
-    })
-  } catch {
-    throw new LayerError('the layer didn’t answer')
-  }
-  if (!answer.ok) throw new LayerError(`${route}: ${answer.status}`)
-  return (await answer.json()) as T
-}
-
 export const searchSongs = (words: string, page = 1) =>
   ask<SongsAnswer>(`/kuwo/search?q=${encodeURIComponent(words)}&page=${page}&size=20`)
 export const playlists = (page = 1) => ask<{ playlists: Playlist[]; more: boolean }>(`/kuwo/home?page=${page}&size=12`)
@@ -120,14 +104,6 @@ export const importCancelNow = () => ask<{ ok: boolean }>('/kuwo/import/cancel')
 
 export const accountInfo = () => ask<{ ok: boolean; account: Account }>('/kuwo/health')
 export const signOut = () => ask<{ ok: boolean }>('/kuwo/signout')
-/** A fresh picture captcha, and the token it goes with. */
-export const captchaGo = () => ask<{ image: string; token: string }>('/kuwo/captcha')
-export const smsGo = (mobile: string, code: string, token: string) =>
-  post<{ ok: boolean; tm?: string; error?: string }>('/kuwo/sms', { mobile, code, token })
-export const loginMobile = (mobile: string, code: string, tm: string) =>
-  post<{ ok: boolean; error?: string; account?: Account }>('/kuwo/login/mobile', { mobile, code, tm })
-export const loginPassword = (uname: string, password: string, code: string, token: string) =>
-  post<{ ok: boolean; error?: string; account?: Account }>('/kuwo/login/password', { uname, password, code, token })
 
 // --- the pages ---------------------------------------------------------------------------------
 
@@ -177,25 +153,7 @@ interface KuwoState {
   /** 我的歌单页顶上那个「导入歌单」按钮，和它自己那个贴链接的窗口。 */
   importer: { open: boolean; link: string; busy: boolean; said: string }
 
-  /** The account, and the sign-in panel's own state. */
   account: Account
-  login: {
-    open: boolean
-    /** 1 手机号登录, 2 账号密码. */
-    tab: 1 | 2
-    image: string
-    token: string
-    mobile: string
-    code: string
-    sms: string
-    uname: string
-    password: string
-    code2: string
-    tm: string
-    wait: number
-    busy: boolean
-    said: string
-  }
 
   playback: Playback | null
   sound: SoundState
@@ -232,14 +190,6 @@ interface KuwoState {
   nextPage(): Promise<void>
   reload(): Promise<void>
 
-  /** The sign-in panel: its captcha, the SMS, the sign-in itself, and its own close. */
-  startLogin(tab?: 1 | 2): Promise<void>
-  setLogin(fields: Partial<KuwoState['login']>): void
-  freshCaptcha(): Promise<void>
-  sendSms(): Promise<void>
-  signInMobile(): Promise<void>
-  signInPassword(): Promise<void>
-  closeLogin(): void
   loadAccount(): Promise<void>
   signOutAccount(): Promise<void>
 
@@ -257,23 +207,6 @@ interface KuwoState {
 
 const NO_TRACKS: TrackList = { songs: [], more: false, page: 1, loading: false, name: '', picture: '' }
 const NO_ACCOUNT: Account = { signedIn: false, nickname: '', avatar: '', userId: 0 }
-const NO_LOGIN = {
-  open: false,
-  tab: 1 as const,
-  image: '',
-  token: '',
-  mobile: '',
-  code: '',
-  sms: '',
-  uname: '',
-  password: '',
-  code2: '',
-  tm: '',
-  wait: 0,
-  busy: false,
-  said: '',
-}
-
 const RECENT_KEY = 'westplay-kuwo-recent'
 
 function keptRecent(): Song[] {
@@ -578,7 +511,6 @@ export const useKuwo = create<KuwoState>((set, get) => ({  view: { kind: 'home' 
   importer: { open: false, link: '', busy: false, said: '' },
 
   account: NO_ACCOUNT,
-  login: { ...NO_LOGIN },
 
   playback: null,
   sound: 'idle',
@@ -811,92 +743,6 @@ export const useKuwo = create<KuwoState>((set, get) => ({  view: { kind: 'home' 
     }
   },
 
-  async startLogin(tab) {
-    const wanted = tab ?? get().login.tab
-    set({ login: { ...NO_LOGIN, open: true, tab: wanted, busy: true } })
-    try {
-      const answer = await captchaGo()
-      set({ login: { ...get().login, image: answer.image, token: answer.token, busy: false } })
-    } catch {
-      set({ login: { ...get().login, busy: false, said: '验证码取不到，换一张试试' } })
-    }
-  },
-  setLogin(fields) {
-    set({ login: { ...get().login, ...fields } })
-  },
-  async freshCaptcha() {
-    try {
-      const answer = await captchaGo()
-      set({ login: { ...get().login, image: answer.image, token: answer.token } })
-    } catch {
-      set({ login: { ...get().login, said: '验证码取不到' } })
-    }
-  },
-  async sendSms() {
-    const login = get().login
-    if (!/^1[3-9]\d{9}$/.test(login.mobile.trim())) {
-      set({ login: { ...login, said: '请填 11 位手机号' } })
-      return
-    }
-    if (!login.code.trim()) {
-      set({ login: { ...login, said: '请填图形验证码' } })
-      return
-    }
-    set({ login: { ...login, busy: true, said: '' } })
-    try {
-      const answer = await smsGo(login.mobile.trim(), login.code.trim(), login.token)
-      if (!answer.ok) {
-        set({ login: { ...get().login, busy: false, said: answer.error || '短信发不出，换张验证码再试' } })
-        void get().freshCaptcha()
-        return
-      }
-      set({ login: { ...get().login, busy: false, tm: answer.tm || '', wait: 60, said: '短信已发出' } })
-      countDown()
-    } catch {
-      set({ login: { ...get().login, busy: false, said: '短信发不出，稍后再试' } })
-    }
-  },
-  async signInMobile() {
-    const login = get().login
-    if (!login.mobile.trim() || !login.sms.trim()) {
-      set({ login: { ...login, said: '手机号和短信验证码都要填' } })
-      return
-    }
-    set({ login: { ...login, busy: true, said: '' } })
-    try {
-      const answer = await loginMobile(login.mobile.trim(), login.sms.trim(), login.tm)
-      if (!answer.ok || !answer.account) {
-        set({ login: { ...get().login, busy: false, said: answer.error || '登录没通过' } })
-        void get().freshCaptcha()
-        return
-      }
-      set({ account: answer.account, login: { ...NO_LOGIN } })
-    } catch {
-      set({ login: { ...get().login, busy: false, said: '登录没通过，稍后再试' } })
-    }
-  },
-  async signInPassword() {
-    const login = get().login
-    if (!login.uname.trim() || !login.password) {
-      set({ login: { ...login, said: '账号和密码都要填' } })
-      return
-    }
-    set({ login: { ...login, busy: true, said: '' } })
-    try {
-      const answer = await loginPassword(login.uname.trim(), login.password, login.code2.trim(), login.token)
-      if (!answer.ok || !answer.account) {
-        set({ login: { ...get().login, busy: false, said: answer.error || '登录没通过' } })
-        void get().freshCaptcha()
-        return
-      }
-      set({ account: answer.account, login: { ...NO_LOGIN } })
-    } catch {
-      set({ login: { ...get().login, busy: false, said: '登录没通过，稍后再试' } })
-    }
-  },
-  closeLogin() {
-    set({ login: { ...NO_LOGIN } })
-  },
   async loadAccount() {
     try {
       const answer = await accountInfo()
@@ -911,7 +757,7 @@ export const useKuwo = create<KuwoState>((set, get) => ({  view: { kind: 'home' 
     } catch {
       // The layer may already have forgotten it; the page forgets it either way.
     }
-    set({ account: NO_ACCOUNT, login: { ...NO_LOGIN } })
+    set({ account: NO_ACCOUNT })
   },
 
   play(tracks, index, contextName) {
@@ -1058,16 +904,6 @@ function watchImport(): void {
     watchTimer = window.setTimeout(tick, 1500)
   }
   watchTimer = window.setTimeout(tick, 900)
-}
-
-/** The sign-in panel's 60-second resend count (the panel's own timer, not the store's). */
-function countDown(): void {
-  window.setTimeout(() => {
-    const wait = useKuwo.getState().login.wait
-    if (!useKuwo.getState().login.open || wait <= 0) return
-    useKuwo.setState({ login: { ...useKuwo.getState().login, wait: wait - 1 } })
-    countDown()
-  }, 1000)
 }
 
 /** Asks the host where the shared layer is, once, as the app opens (its port is NetEase's too). */

@@ -66,7 +66,7 @@ $wordNameBefore = 'bilibili:{title:`Bilibili`,sub:`登录后'
 $wordNameAfter = 'bilibili:{title:`哔哩哔哩`,sub:`登录后'
 
 # 5. 账号页「酷狗音乐」一行的词条：现在是占位空串，补中文。
-#    主程序通过 /kugou/login 打开桌面扫码窗口，和酷我一样向面板报告窗口状态。
+#    主程序打开酷狗官网的登录框，和酷我一样向面板报告窗口状态。
 $kugouStepBefore = 'kugou:{name:`酷狗音乐`,app:`kugou`,glow:W.youtube,signIn:()=>k(`kugou_sign_in`),signOut:()=>k(`kugou_sign_out`),signingIn:()=>!1,words:()=>({finishInWindow:``,signingIn:{title:``,text:``}})}'
 $kugouStepAfter = 'kugou:{name:`酷狗音乐`,app:`kugou`,glow:W.youtube,signIn:()=>k(`kugou_sign_in`),signOut:()=>k(`kugou_sign_out`),signingIn:e=>e?.kugouSigningIn??!1,words:()=>({title:`酷狗音乐`,sub:`登录后在卡车屏幕上播放自己的歌单和收藏。`,signIn:`登录`,signOut:`退出登录`,signedIn:`已登录`,notSignedIn:`未登录`,finishInWindow:`请在酷狗音乐窗口中完成登录`,signingIn:{title:`登录`,text:`请扫描酷狗音乐窗口中的二维码`}})}'
 
@@ -78,8 +78,8 @@ $kuwoStepBefore = $kugouStepAfter
 # 还原 vendor-300 的两个账号入口。仅在进入账号页时唤起尚未检查的播放器。
 $originalRows = ',youtube:{name:`YouTube`,app:`youtube`,glow:W.youtube,signIn:fe,signOut:pe,signingIn:e=>e?.youtubeSigningIn??!1,words:e=>e.accounts},spotify:{name:`Spotify`,app:`spotify`,glow:W.spotify,signIn:he,signOut:ge,signingIn:e=>e?.spotifySigningIn??!1,words:e=>e.spotify}'
 $kuwoStepAfter = $kugouStepAfter + $kuwoRow + $originalRows
-$checksBefore = 'function ii({status:e,cw:t,signedIn:n}){let r=H(),'
-$checksAfter = 'function ii({status:e,cw:t,signedIn:n}){(0,h.useEffect)(()=>{if(n.youtube===null)me().catch(()=>{});if(n.spotify===null)_e().catch(()=>{})},[]);let r=H(),'
+$checksBefore = 'u=s===null&&!!l,d=Ln(c,o.signOut);return(0,R.jsx)(Z,{title:o.name,detail:u?void 0:l?'
+$checksAfter = 'u=useAccountCheck(e,s===null&&!l),d=Ln(c,o.signOut);return(0,R.jsx)(Z,{title:o.name,detail:s===null&&!l?void 0:l?'
 $kuwoCheckBefore = 'k(`kugou_check`).catch(()=>{}),k(`apple_music_check`)'
 $kuwoCheckAfter = 'k(`kugou_check`).catch(()=>{}),k(`kuwo_check`).catch(()=>{}),k(`apple_music_check`)'
 
@@ -107,6 +107,21 @@ $summaryAfter = 'a.bilibili&&`哔哩哔哩`'
 # 部分语言沿用旧版的 YouTube 词条。保留本地翻译，仅在缺少新站点提示时回退到英语。
 $accountsBefore = 'function Dn(e){return Cn[e]??Cn.en_us}'
 $accountsAfter = @'
+// Closing the game releases the hidden players. Check again if a row loses its answer
+// while the Accounts page stays open. A slow site must never appear to have signed out.
+function useAccountCheck(service, pending) {
+  const [expired, setExpired] = (0,h.useState)(false)
+  ;(0,h.useEffect)(() => {
+    setExpired(false)
+    if (!pending) return
+    const check = {youtube: me, spotify: _e, appleMusic: Se}[service]
+    if (check) check().catch(() => {})
+    // The same timeout as onboarding. Offer manual sign-in without claiming a result.
+    const timer = window.setTimeout(() => setExpired(true), Rn)
+    return () => window.clearTimeout(timer)
+  }, [service, pending])
+  return pending && !expired
+}
 for (const [code, {accounts: a}] of Object.entries(Cn)) {
   a.notNow ??= ({zh_cn: '跳过', zh_tw: '略過'})[code] ?? 'Skip'
   for (const site of ['bilibili', 'netease', 'qqMusic']) {

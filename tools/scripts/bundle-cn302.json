@@ -3,7 +3,8 @@
     "resources": {
       "../ui/dist/": "ui/",
       "../assets/westplay.scs": "westplay.scs",
-      "../netease-layer/": "netease-layer/",
+      "../netease-layer/": null,
+      "../target/installer/music/": "netease-layer/",
       "dist-plugin/westplay.dll": "westplay.dll",
       "dist-plugin/westplay-probe.exe": "westplay-probe.exe",
       "dist-plugin/westplay-maps.exe": "westplay-maps.exe",

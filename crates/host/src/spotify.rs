@@ -346,6 +346,8 @@ pub struct State {
 
 #[derive(Debug, PartialEq)]
 pub enum Report {
+    /// The player itself asked to sign in, for example after a user action in the cabin.
+    RequestSignIn,
     /// The music's spectrum, while the cab's Equalizer asks for it ([`speakers::read_spectrum`]).
     Spectrum(Vec<u8>),
     State(State),
@@ -575,7 +577,7 @@ impl Spotify {
                 continue;
             }
             match read_message(&message) {
-                Some(Message::SignIn) => self.open_sign_in(&signin::SPOTIFY),
+                Some(Message::SignIn) => reports.push(Report::RequestSignIn),
                 // A page loaded anew: the cab as it is (speakers, head, camera).
                 Some(Message::Ready) => {
                     for told in self.told.borrow().messages.iter().flatten() {

@@ -10,6 +10,8 @@ import { SIDEBAR_BUTTONS, returnButtonCentre, returnButtonSize } from '../state/
 import { textScale } from '../state/textSize'
 import { iconScale } from '../state/iconSize'
 import { Player } from '../apps/youtube/Player'
+import { CabinLogin } from './CabinLogin'
+import { useLogin } from './login'
 import { holeMask, onlyHole, usePageHole } from '../apps/safari/hole'
 import { useActiveVideo, useYouTube, videoStore } from '../apps/youtube/youtube'
 import { useWebApp } from '../apps/web/webapp'
@@ -116,7 +118,9 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
   const button = returnButtonCentre(profile, insets.left, layout, size, width, height)
   // A video full screen: the rest of the CarPlay area steps aside for it (apps/youtube/youtube.css). A video
   // in small (YouTube's Now playing): the CarPlay area is cut open where it shows.
-  const watching = useActiveVideo((state) => state.open)
+  const login = useLogin((state) => state.state)
+  const loginHole = useLogin((state) => state.hole)
+  const watching = useActiveVideo((state) => state.open) && !login
   const holdSidebar = useActiveVideo((state) => state.holdSidebar)
   // YouTube Music's music video in its Now Playing, the same way.
   const youtubeHole = useYouTube((state) => state.hole)
@@ -127,7 +131,7 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
   // A streaming site's own page (apps/web, the WebView under the cabin): cut open like the rest.
   const webAppHole = useWebApp((state) => state.hole)
   const webAppShown = useWebApp((state) => state.shown)
-  const hole = webAppHole ?? youtubeHole ?? musicHole ?? pageHole
+  const hole = login ? loginHole : (webAppHole ?? youtubeHole ?? musicHole ?? pageHole)
   // The site's page shows through only once the host has it on show: before that the app window keeps its
   // own background over the room (webapp.ts's cover), rather than the game's screen showing there.
   const cut = hole !== null && (hole !== webAppHole || webAppShown)
@@ -189,7 +193,7 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
         className={`carplay${truckScreen ? ' handed-over' : ''}${watching ? ' watching' : ''}${watching && holdSidebar ? ' hold-sidebar' : ''}${peek ? ' peek-sidebar' : ''}`}
         style={{
           transformOrigin: `${button.x - insets.left}px ${button.y}px`,
-          ...(cut && !watching && isInHost() ? holeMask(hole, covers) : {}),
+          ...(cut && !watching && isInHost() ? holeMask(hole, login ? [] : covers) : {}),
         }}
         aria-hidden={truckScreen}
       >
@@ -198,6 +202,7 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
           <Sidebar />
           {children}
           <Player />
+          {login && <CabinLogin key={login.id} state={login} />}
           <Keyboard />
           <InputMethod />
           <VolumeHud />
@@ -227,7 +232,7 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
         </div>
       )}
       {/* What's drawn over the video where it shows through the CarPlay area (apps/youtube/VideoHole.tsx). */}
-      <div id="video-over" className={truckScreen ? 'video-over handed-over' : 'video-over'} />
+      <div id="video-over" style={login ? { display: 'none' } : undefined} className={truckScreen ? 'video-over handed-over' : 'video-over'} />
       <button
         type="button"
         className={truckScreen ? 'return-button shown' : 'return-button'}

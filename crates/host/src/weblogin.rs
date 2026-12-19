@@ -6,8 +6,8 @@
 //!
 //! Two of the three say nothing by their address (their sign-in is a dialog on the page itself): a script in the
 //! page says when it's signed in (`page_says`, as Apple Music's does in `signin.rs`). Bilibili's sign-in is a
-//! page of its own, which comes back to Bilibili once done. Signing out is the site's own page for it, which the
-//! player closes when it's done.
+//! page of its own, which comes back to Bilibili once done. NetEase signs out through its local music service without
+//! opening a browser window.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -66,17 +66,6 @@ const NETEASE: signin::Site = signin::Site {
     signing_out: false,
 };
 
-/// NetEase Cloud Music's signing out: its own page for it.
-const NETEASE_OUT: signin::Site = signin::Site {
-    sign_in: "https://music.163.com/logout",
-    title: "Sign out of NetEase Cloud Music - WestPlay",
-    home: "https://music.163.com/",
-    not_yet: None,
-    page_says: Some("/* signing out: the window closing says it's done */"),
-    cookie_origins: &["https://music.163.com/"],
-    signing_out: true,
-};
-
 /// Bilibili's sign-in: a page of its own (passport), coming back to Bilibili once signed in.
 const BILIBILI: signin::Site = signin::Site {
     sign_in: "https://passport.bilibili.com/login?gourl=https%3A%2F%2Fwww.bilibili.com%2F",
@@ -121,7 +110,7 @@ impl Site {
     }
 
     /// Its sign-in page, in a window on the desktop.
-    fn sign_in(self) -> &'static signin::Site {
+    pub(crate) fn sign_in(self) -> &'static signin::Site {
         match self {
             Site::Bilibili => &BILIBILI,
             Site::QqMusic => &QQ_MUSIC,
@@ -129,12 +118,12 @@ impl Site {
         }
     }
 
-    /// Its own page to sign out on.
-    fn sign_out(self) -> &'static signin::Site {
+    /// NetEase's account lives in the local music service.
+    fn sign_out(self) -> Option<&'static signin::Site> {
         match self {
-            Site::Bilibili => &BILIBILI_OUT,
-            Site::QqMusic => &QQ_MUSIC_OUT,
-            Site::Netease => &NETEASE_OUT,
+            Site::Bilibili => Some(&BILIBILI_OUT),
+            Site::QqMusic => Some(&QQ_MUSIC_OUT),
+            Site::Netease => None,
         }
     }
 
@@ -189,7 +178,7 @@ pub enum Done {
 pub struct WebLogins {
     data_dir: PathBuf,
     windows: [RefCell<Option<SignInWindow>>; 3],
-    /// Whether the window open is a sign-out window (`false`: a sign-in).
+    /// A sign-out pending delivery to the host, with or without a window.
     signing_out: [Cell<bool>; 3],
     signed_in: [Cell<bool>; 3],
     /// It was asked to sign in or out this run (before that, whether it's signed in isn't known).
@@ -211,7 +200,7 @@ const HALF_SESSION_WAIT: std::time::Duration = std::time::Duration::from_millis(
 /// A WeChat login (`微信扫码` on y.qq.com) is a whole login without one: it keeps the account as
 /// `wxuin`/`wxopenid`, so waiting for a `uin` that login never sets ended on a session the player's log
 /// called half a login and the "我的" page answered with nothing but its header (2026-12-07).
-fn has_account_cookie(cookies: &str) -> bool {
+pub(crate) fn has_account_cookie(cookies: &str) -> bool {
     let has = |name: &str| {
         cookies.split(';').any(|pair| {
             pair.trim()
@@ -243,14 +232,23 @@ impl WebLogins {
     /// (WebView2's own page cookies then, no second environment on its profile), where it is.
     pub fn command(&self, which: Site, action: AccountAction, environment: Option<&ICoreWebView2Environment>) {
         match action {
-            AccountAction::SignIn => self.open(which, false, environment),
-            AccountAction::SignOut => self.open(which, true, environment),
+            AccountAction::SignIn => self.open(which, which.sign_in(), environment),
+            AccountAction::SignOut => match which.sign_out() {
+                Some(site) => self.open(which, site, environment),
+                None => {
+                    // Discard a pending login before it can restore the account on the next poll.
+                    let index = which.index();
+                    self.windows[index].borrow_mut().take();
+                    self.last_cookies[index].borrow_mut().take();
+                    self.signing_out[index].set(true);
+                }
+            },
             // Its page can't say without being opened: nothing to carry out.
             AccountAction::Check => {}
         }
     }
 
-    fn open(&self, which: Site, out: bool, open_in: Option<&ICoreWebView2Environment>) {
+    fn open(&self, which: Site, site: &'static signin::Site, open_in: Option<&ICoreWebView2Environment>) {
         let index = which.index();
         if let Some(window) = self.windows[index].borrow().as_ref() {
             window.bring_forward();
@@ -269,7 +267,7 @@ impl WebLogins {
                 }
             }
         };
-        let site = if out { which.sign_out() } else { which.sign_in() };
+        let out = site.signing_out;
         match SignInWindow::open(&environment, site) {
             Ok(window) => {
                 self.signing_out[index].set(out);
@@ -286,8 +284,10 @@ impl WebLogins {
         let mut done = Vec::new();
         for which in Site::ALL {
             let index = which.index();
-            let Some(progress) = self.windows[index].borrow().as_ref().map(SignInWindow::progress) else {
-                continue;
+            let progress = match self.windows[index].borrow().as_ref() {
+                Some(window) => window.progress(),
+                None if self.signing_out[index].get() => Progress::Closed,
+                None => continue,
             };
             if !matches!(progress, Progress::SignedIn | Progress::Closed) {
                 continue;
@@ -400,9 +400,26 @@ mod tests {
         assert!(BILIBILI.page_says.is_none());
         assert!(BILIBILI.home.starts_with("https://www.bilibili.com/"));
         // The sign-out windows never say signed in: they end as they're closed.
-        for site in Site::ALL {
-            assert!(site.sign_out().page_says.is_some());
+        for window in Site::ALL.into_iter().filter_map(Site::sign_out) {
+            assert!(window.page_says.is_some());
         }
+    }
+
+    #[test]
+    fn netease_signs_out_once_without_opening_a_window() {
+        let logins = WebLogins::new(Path::new("."));
+        let site = Site::Netease;
+        logins.tell_signed_in(site, true);
+        logins.tell_signed_in(Site::QqMusic, true);
+        *logins.last_cookies[site.index()].borrow_mut() = Some("pending".into());
+        assert!(site.sign_out().is_none());
+        logins.command(site, AccountAction::SignOut, None);
+        assert!(!logins.state().netease.signing_in);
+        assert_eq!(logins.take_reports(), [(site, Done::SignedOut)]);
+        assert!(logins.take_reports().is_empty());
+        assert!(logins.take_cookies(site).is_none());
+        assert_eq!(logins.state().netease.signed_in, Some(false));
+        assert_eq!(logins.state().qq_music.signed_in, Some(true));
     }
 
     /// Before anything is asked, nothing is known; after a sign-in window closed signed in, it is.

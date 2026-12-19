@@ -1,0 +1,102 @@
+.cabin-login {
+  position: absolute;
+  inset: var(--edge);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #17191f;
+  color: white;
+  border-radius: var(--panel-radius);
+  font-size: calc(20px * var(--text-scale, 1));
+}
+
+.cabin-login header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 12px;
+  padding: 6px 14px;
+}
+
+.cabin-login header strong,
+.cabin-login header span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cabin-login header strong {
+  max-width: 32%;
+}
+
+.cabin-login header span {
+  flex: 1;
+  color: #c9cbd1;
+  text-align: center;
+}
+
+.cabin-login button {
+  color: inherit;
+  font: inherit;
+  border-radius: 24px;
+  background: rgb(255 255 255 / 12%);
+  min-height: 46px;
+  padding-inline: 20px;
+}
+
+.cabin-login header button {
+  flex: 0 0 46px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.cabin-login header svg {
+  width: 26px;
+  height: 26px;
+}
+
+.cabin-login button:disabled {
+  opacity: 0.32;
+}
+
+.cabin-login button:active {
+  background: rgb(255 255 255 / 30%);
+}
+
+.login-page {
+  flex: 1;
+  background: white;
+}
+
+.login-notice {
+  margin: auto;
+  padding: 12px 24px;
+  text-align: center;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.login-notice button {
+  margin: 8px;
+}
+
+.carplay-content:has(.keyboard.shown) .cabin-login {
+  bottom: min(calc(var(--keyboard-height) + var(--keyboard-bottom) + 62px), 65%);
+}
+
+.cabin-login ~ .keyboard {
+  z-index: 21;
+}
+
+@container carplay (max-width: 650px) {
+  .cabin-login header {
+    gap: 6px;
+  }
+
+  .cabin-login header strong {
+    display: none;
+  }
+}

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { postToHost } from '../../../shared/host'
 import { TextField } from '../../keyboard/TextField'
 import { useKeyboard } from '../../keyboard/store'
 import { useText } from '../../state/text'
+import { useLogin } from '../../shell/login'
 import { LyricLines } from '../netease/NowPlaying'
 import { type Playlist, type Song, followLayer, setVolume, useKuwo } from './kuwo'
 import './kuwo.css'
@@ -37,17 +39,6 @@ const WORDS = {
   blockedAll: '这里的歌都要酷我会员，换一首吧',
   signIn: '登录酷我',
   signInTitle: '登录酷我音乐',
-  signInHint: '酷我音乐自己的方式：手机号收一条短信，或账号密码',
-  tabSms: '手机号登录',
-  tabPassword: '账号密码',
-  mobile: '手机号',
-  code: '图形验证码',
-  sms: '短信验证码',
-  send: '获取短信',
-  wait: '秒后重发',
-  uname: '账号',
-  password: '密码',
-  signInGo: '登录',
   signOut: '退出登录',
   signedIn: '已登录',
   accountNote: '登录后可播放账号权限内的最高音质（含无损）',
@@ -107,6 +98,8 @@ export function KuwoApp() {
   const text = useText()
   const view = useKuwo((state) => state.view)
   const back = useKuwo((state) => state.back)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const signingIn = useLogin((state) => state.state?.app === 'kuwo')
   const [query, setQuery] = useState('')
   const typing = useKeyboard((state) => state.field?.id === FIELD)
   const stopTyping = () => useKeyboard.getState().detach(FIELD)
@@ -114,8 +107,10 @@ export function KuwoApp() {
   useEffect(() => followLayer(), [])
   useEffect(() => {
     void useKuwo.getState().openHome()
-    void useKuwo.getState().loadAccount()
   }, [])
+  useEffect(() => {
+    if (!signingIn) void useKuwo.getState().loadAccount()
+  }, [signingIn])
 
   const search = (wanted: string) => {
     const trimmed = wanted.trim()
@@ -186,7 +181,7 @@ export function KuwoApp() {
               icon={<SearchGlyph />}
             />
           </div>
-          <AccountButton />
+          <AccountButton open={() => { stopTyping(); setAccountOpen(true) }} />
         </div>
         <div className="kw-body">
           <Page view={view} typing={typing} />
@@ -194,7 +189,7 @@ export function KuwoApp() {
         <PlayerBar aside={typing} />
         <BlockedNote />
       </div>
-      <LoginPanel />
+      {accountOpen && <AccountPanel close={() => setAccountOpen(false)} />}
       <ImportPanel />
       <NowPlayingView />
     </section>
@@ -510,183 +505,54 @@ function BlockedNote() {
 
 // --- the account --------------------------------------------------------------------------------
 
-function AccountButton() {
+function AccountButton({ open }: { open(): void }) {
   const account = useKuwo((state) => state.account)
-  const login = useKuwo((state) => state.login)
-  if (account.signedIn) {
-    return (
-      <button
-        type="button"
-        className="kw-account on"
-        title={`${WORDS.signedIn} · ${account.nickname || ''}`}
-        onClick={() => void useKuwo.getState().startLogin()}
-      >
-        <span className="kw-account-face">
-          {account.avatar ? <img src={account.avatar} alt="" draggable={false} /> : <span>{account.nickname.slice(0, 1) || '我'}</span>}
-        </span>
-      </button>
-    )
-  }
   return (
     <button
       type="button"
-      className={login.open ? 'kw-account on' : 'kw-account'}
-      aria-label={WORDS.signIn}
-      onClick={() => void useKuwo.getState().startLogin()}
+      className={account.signedIn ? 'kw-account on' : 'kw-account'}
+      aria-label={account.signedIn ? account.nickname || WORDS.signedIn : WORDS.signIn}
+      onClick={() => {
+        if (account.signedIn) open()
+        else postToHost({ type: 'kuwoSignIn' })
+      }}
     >
-      <UserGlyph />
+      {account.signedIn ? (
+        <span className="kw-account-face">
+          {account.avatar ? <img src={account.avatar} alt="" draggable={false} /> : <span>{account.nickname.slice(0, 1) || '我'}</span>}
+        </span>
+      ) : <UserGlyph />}
     </button>
   )
 }
 
-/** The sign-in panel: the account it is, or the site's own way in (mobile + SMS, or the account itself). */
-function LoginPanel() {
-  const login = useKuwo((state) => state.login)
+function AccountPanel({ close }: { close(): void }) {
   const account = useKuwo((state) => state.account)
-  if (!login.open) return null
-  const set = (fields: Partial<typeof login>) => useKuwo.getState().setLogin(fields)
+  if (!account.signedIn) return null
   return (
     <div className="kw-login" role="dialog" aria-label={WORDS.signInTitle}>
       <div className="kw-login-card">
         <div className="kw-login-head">
-          <h2>{account.signedIn ? account.nickname || WORDS.signedIn : WORDS.signInTitle}</h2>
-          <button type="button" className="kw-round" aria-label={WORDS.close} onClick={() => useKuwo.getState().closeLogin()}>
+          <h2>{account.nickname || WORDS.signedIn}</h2>
+          <button type="button" className="kw-round" aria-label={WORDS.close} onClick={close}>
             <CloseGlyph />
           </button>
         </div>
-        {account.signedIn ? (
-          <div className="kw-login-in">
-            <p className="kw-login-note">
-              {WORDS.signedIn}
-              {account.userId ? ` · ${account.userId}` : ''}
-            </p>
-            <p className="kw-login-note">{WORDS.accountNote}</p>
-            <button type="button" className="kw-login-go plain" onClick={() => void useKuwo.getState().signOutAccount()}>
-              {WORDS.signOut}
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="kw-login-tabs">
-              <button
-                type="button"
-                className={login.tab === 1 ? 'on' : ''}
-                onClick={() => {
-                  set({ tab: 1, said: '' })
-                  if (!useKuwo.getState().login.image) void useKuwo.getState().freshCaptcha()
-                }}
-              >
-                {WORDS.tabSms}
-              </button>
-              <button
-                type="button"
-                className={login.tab === 2 ? 'on' : ''}
-                onClick={() => {
-                  set({ tab: 2, said: '' })
-                  if (!useKuwo.getState().login.image) void useKuwo.getState().freshCaptcha()
-                }}
-              >
-                {WORDS.tabPassword}
-              </button>
-            </div>
-            {login.tab === 1 ? (
-              <div className="kw-login-in">
-                <input
-                  className="kw-field"
-                  inputMode="numeric"
-                  maxLength={11}
-                  placeholder={WORDS.mobile}
-                  value={login.mobile}
-                  onChange={(event) => set({ mobile: event.target.value })}
-                />
-                <div className="kw-login-row">
-                  <input
-                    className="kw-field"
-                    maxLength={6}
-                    placeholder={WORDS.code}
-                    value={login.code}
-                    onChange={(event) => set({ code: event.target.value })}
-                  />
-                  <Captcha />
-                </div>
-                <div className="kw-login-row">
-                  <input
-                    className="kw-field"
-                    maxLength={8}
-                    placeholder={WORDS.sms}
-                    value={login.sms}
-                    onChange={(event) => set({ sms: event.target.value })}
-                  />
-                  <button
-                    type="button"
-                    className="kw-send"
-                    disabled={login.busy || login.wait > 0}
-                    onClick={() => void useKuwo.getState().sendSms()}
-                  >
-                    {login.wait > 0 ? `${login.wait} ${WORDS.wait}` : WORDS.send}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="kw-login-go"
-                  disabled={login.busy}
-                  onClick={() => void useKuwo.getState().signInMobile()}
-                >
-                  {login.busy ? WORDS.loading : WORDS.signInGo}
-                </button>
-              </div>
-            ) : (
-              <div className="kw-login-in">
-                <input
-                  className="kw-field"
-                  autoComplete="username"
-                  placeholder={WORDS.uname}
-                  value={login.uname}
-                  onChange={(event) => set({ uname: event.target.value })}
-                />
-                <input
-                  className="kw-field"
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder={WORDS.password}
-                  value={login.password}
-                  onChange={(event) => set({ password: event.target.value })}
-                />
-                <div className="kw-login-row">
-                  <input
-                    className="kw-field"
-                    maxLength={6}
-                    placeholder={WORDS.code}
-                    value={login.code2}
-                    onChange={(event) => set({ code2: event.target.value })}
-                  />
-                  <Captcha />
-                </div>
-                <button
-                  type="button"
-                  className="kw-login-go"
-                  disabled={login.busy}
-                  onClick={() => void useKuwo.getState().signInPassword()}
-                >
-                  {login.busy ? WORDS.loading : WORDS.signInGo}
-                </button>
-              </div>
-            )}
-            <p className={login.said ? 'kw-login-said' : 'kw-login-said quiet'}>{login.said || WORDS.signInHint}</p>
-          </>
-        )}
+        <div className="kw-login-in">
+          <p className="kw-login-note">
+            {WORDS.signedIn}
+            {account.userId ? ` · ${account.userId}` : ''}
+          </p>
+          <p className="kw-login-note">{WORDS.accountNote}</p>
+          <button type="button" className="kw-login-go plain" onClick={() => {
+            close()
+            void useKuwo.getState().signOutAccount()
+          }}>
+            {WORDS.signOut}
+          </button>
+        </div>
       </div>
     </div>
-  )
-}
-
-/** The site's picture captcha (pressed, a fresh one). */
-function Captcha() {
-  const image = useKuwo((state) => state.login.image)
-  return (
-    <button type="button" className="kw-captcha" title="换一张" onClick={() => void useKuwo.getState().freshCaptcha()}>
-      {image ? <img src={image} alt="图形验证码" draggable={false} /> : '换一张'}
-    </button>
   )
 }
 

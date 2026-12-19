@@ -50,35 +50,29 @@ def _load(folder: pathlib.Path) -> None:
         server._state["userId"] = int(kept.get("userId") or 0)
 
 
-def _save_forever(folder: pathlib.Path) -> None:
+def _save_forever(folder: pathlib.Path):
     """Write the account out whenever it changes, so a restart doesn't need signing in again."""
     path = folder / STATE_FILE
     last = None
 
-    def loop() -> None:
+    # Both callers hold server._lock so a pending write cannot restore a signed-out account.
+    def save(account: dict) -> None:
         nonlocal last
+        if account != last:
+            path.write_text(json.dumps(account, ensure_ascii=False), encoding="utf-8")
+            last = account.copy()
+
+    def loop() -> None:
         while True:
-            with server._lock:
-                current = (
-                    server._state["cookie"],
-                    server._state["nickname"],
-                    server._state["userId"],
-                )
-            if current != last:
-                last = current
-                try:
-                    path.write_text(
-                        json.dumps(
-                            {"cookie": current[0], "nickname": current[1], "userId": current[2]},
-                            ensure_ascii=False,
-                        ),
-                        encoding="utf-8",
-                    )
-                except OSError:
-                    pass
+            try:
+                with server._lock:
+                    save(server._state)
+            except OSError:
+                pass
             threading.Event().wait(2.0)
 
     threading.Thread(target=loop, name="netease-save", daemon=True).start()
+    return save
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -89,14 +83,14 @@ def main(argv: list[str] | None = None) -> int:
 
     folder = _state_folder(args.state)
     _load(folder)
-    _save_forever(folder)
+    save_account = _save_forever(folder)
     # KuGou's own account (its token), kept in the same folder the NetEase one is.
     kugou.configure(str(folder))
     # Kuwo's own account (its cookies), kept in the same folder too.
     kuwo.configure(str(folder))
 
     try:
-        instance = server.serve(args.port)
+        instance = server.serve(args.port, save_account)
     except OSError as error:
         # The port is taken: say so plainly, and stop. WestPlay reads this and tries another.
         print(json.dumps({"error": f"port {args.port}: {error}"}), flush=True)

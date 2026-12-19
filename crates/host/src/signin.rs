@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOUSE_EVENT_KIND, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
-    ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2Environment,
+    ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2Controller3, ICoreWebView2Environment,
     ICoreWebView2Environment3,
 };
 use webview2_com::{
@@ -62,6 +62,21 @@ pub struct Site {
     /// Other addresses the site keeps its account cookies under (`GetCookies` answers for one address
     /// at a time): a sign-in that goes through another host leaves its records there.
     pub cookie_origins: &'static [&'static str],
+}
+
+impl Site {
+    fn bilibili_login(&self) -> bool {
+        self.home == BILIBILI.home && !self.signing_out
+    }
+
+    /// Bilibili only needs layout help. Its redirect still signals a successful sign-in.
+    pub(crate) fn startup_script(&self) -> Option<&'static str> {
+        if self.bilibili_login() {
+            Some(include_str!("bilibili_sign_in.js"))
+        } else {
+            self.page_says
+        }
+    }
 }
 
 /// Google's sign-in for YouTube, coming back to YouTube once signed in (through YouTube's own `/signin`, which
@@ -124,44 +139,49 @@ pub const APPLE_MUSIC: Site = Site {
     cookie_origins: &[],
     signing_out: false,
 };
-/// KuGou Music's sign-in: the QR its own layer serves (`netease_layer`, `/kugou/login`), in a window of
-/// WestPlay's on the PC's desktop — the phone scans it there, nothing of the account passing through WestPlay. The
-/// layer's port isn't known until it runs, so the address is filled in as the window opens
-/// ([`SignInWindow::open_at`]); the page itself says `{"signedIn":true}` once the scan signed the layer in.
+/// KuGou's own site opens its login iframe and handles the QR confirmation.
 pub const KUGOU: Site = Site {
-    sign_in: "http://127.0.0.1:8788/kugou/login",
+    sign_in: "https://www.kugou.com/",
     title: "Sign in to KuGou Music - WestPlay",
-    home: "http://127.0.0.1:8788/kugou/login",
+    home: "https://www.kugou.com/",
     not_yet: None,
-    // A site whose page says it's signed in: what earns the message handler. The page does the telling itself.
-    page_says: Some("/* The page itself says when it is signed in. */"),
-    cookie_origins: &[],
+    page_says: Some(include_str!("kugou_sign_in.js")),
+    cookie_origins: &["https://login-user.kugou.com/"],
     signing_out: false,
 };
-/// Kuwo Music's sign-in: the same as KuGou's — its own layer's page (`netease_layer`, `/kuwo/login`), the
-/// site's own way in (a mobile number and its text message, by password too), in a window of WestPlay's on
-/// the PC's desktop. Nothing of the account passes through WestPlay: the page talks to the layer, and the
-/// layer to the site. The page says `{"signedIn":true}` once the layer is signed in, and closes itself.
+/// Kuwo's official dialog and its provider callbacks use the same WebView2 profile.
+/// The local player receives the authenticated session after sign-in.
 pub const KUWO: Site = Site {
-    sign_in: "http://127.0.0.1:8788/kuwo/login",
+    sign_in: "https://www.kuwo.cn/",
     title: "Sign in to Kuwo Music - WestPlay",
-    home: "http://127.0.0.1:8788/kuwo/login",
+    home: "https://www.kuwo.cn/",
     not_yet: None,
-    // A site whose page says it's signed in: what earns the message handler. The page does the telling itself.
-    page_says: Some("/* The page itself says when it is signed in. */"),
-    // 微信扫码（页面上的「微信扫码登录」把窗口带到酷我自己的微信 OAuth 页）：扫完码，账号的 cookie
-    // 先落在 `i.kuwo.cn` 的回调页上，再跳回 `www.kuwo.cn`，两处都要读（`lib.rs` 每两秒取一次）。
-    cookie_origins: &["https://www.kuwo.cn/", "https://i.kuwo.cn/"],
+    page_says: Some(include_str!("kuwo_sign_in.js")),
+    cookie_origins: &["https://i.kuwo.cn/"],
     signing_out: false,
 };
 const CLASS: windows::core::PCWSTR = w!("WestPlaySignIn");
 const SIZE: (i32, i32) = (520, 760);
+
+/// Minimum sign-in content area in CSS pixels, shared by the desktop and cabin.
+pub(crate) fn login_viewport(site: &Site) -> Option<(i32, i32)> {
+    match site.home {
+        _ if site.bilibili_login() => Some((452, 544)),
+        "https://music.163.com/" => Some((584, 480)),
+        "https://y.qq.com/" => Some((768, 568)),
+        "https://www.kugou.com/" => Some((490, 432)),
+        "https://www.kuwo.cn/" => Some((420, 590)),
+        _ => None,
+    }
+}
+
 /// Windows' message for the mouse leaving a window that asked to be told (its value, from WinUser.h).
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// An open window's WebView, for its window procedure: to size it, pass it the mouse and show its cursor.
 struct Hosted {
     window: isize,
+    viewport: Option<(i32, i32)>,
     controller: ICoreWebView2Controller,
     composition: ICoreWebView2CompositionController,
     root: ContainerVisual,
@@ -208,16 +228,6 @@ impl SignInWindow {
     /// Opens `site`'s sign-in in a window on the desktop, in front, in `environment` (that of the service's page
     /// in WestPlay: its profile, so the sign-in is its).
     pub fn open(environment: &ICoreWebView2Environment, site: &'static Site) -> Result<Self, webview::Error> {
-        Self::open_at(environment, site, site.sign_in)
-    }
-
-    /// Opens `site`'s window on `address` rather than its own sign-in page: a service whose way in is a page
-    /// WestPlay's own layer serves (KuGou Music's QR), whose port is known only once the layer runs.
-    pub fn open_at(
-        environment: &ICoreWebView2Environment,
-        site: &'static Site,
-        address: &str,
-    ) -> Result<Self, webview::Error> {
         // SAFETY: no name: this process's own module, loaded as long as it runs.
         let instance = unsafe { GetModuleHandleW(None)? };
         let class = WNDCLASSW {
@@ -234,8 +244,12 @@ impl SignInWindow {
         // In the middle of the main screen.
         // SAFETY: plain queries, no pointers.
         let (screen_width, screen_height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-        let (x, y) = if screen_width > SIZE.0 && screen_height > SIZE.1 {
-            ((screen_width - SIZE.0) / 2, (screen_height - SIZE.1) / 2)
+        let (width, height) = match login_viewport(site) {
+            Some((width, _)) => ((width + 56).max(SIZE.0).min(screen_width), SIZE.1.min((screen_height - 64).max(1))),
+            None => SIZE,
+        };
+        let (x, y) = if screen_width > width && screen_height > height {
+            ((screen_width - width) / 2, (screen_height - height) / 2)
         } else {
             (CW_USEDEFAULT, CW_USEDEFAULT)
         };
@@ -248,15 +262,15 @@ impl SignInWindow {
                 WS_OVERLAPPEDWINDOW,
                 x,
                 y,
-                SIZE.0,
-                SIZE.1,
+                width,
+                height,
                 None,
                 None,
                 Some(instance.into()),
                 None,
             )?
         };
-        match Self::host(environment, window, site, address) {
+        match Self::host(environment, window, site) {
             Ok(this) => Ok(this),
             Err(e) => {
                 // SAFETY: `window` was created above, on this thread, and nothing else holds it.
@@ -268,12 +282,11 @@ impl SignInWindow {
         }
     }
 
-    /// The WebView in `window`: drawn into its visual tree, on the service's sign-in (or on `address`).
+    /// The WebView in `window`: drawn into its visual tree, on the service's sign-in page.
     fn host(
         environment: &ICoreWebView2Environment,
         window: HWND,
         site: &'static Site,
-        address: &str,
     ) -> Result<Self, webview::Error> {
         // The window's own visual tree (the thread has the DispatcherQueue composition needs: the Stage's).
         let compositor = Compositor::new()?;
@@ -309,6 +322,7 @@ impl SignInWindow {
 
         let hosted = Rc::new(Hosted {
             window: window.0 as isize,
+            viewport: login_viewport(site),
             controller,
             composition: composition.clone(),
             root,
@@ -353,9 +367,7 @@ impl SignInWindow {
         // SAFETY: the handler and the token are locals for the call; WebView2 keeps its own reference to the handler.
         unsafe { webview.add_NavigationCompleted(&handler, &mut token)? };
 
-        // A site whose page says it's signed in: its script, and what it says.
-        let said = Rc::new(Cell::new(false));
-        if let Some(script) = site.page_says {
+        if let Some(script) = site.startup_script() {
             let target = webview.clone();
             let script = HSTRING::from(script);
             AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
@@ -367,6 +379,9 @@ impl SignInWindow {
                 }),
                 Box::new(|error, _id| error),
             )?;
+        }
+        let said = Rc::new(Cell::new(false));
+        if site.page_says.is_some() {
             let heard = said.clone();
             let handler = WebMessageReceivedEventHandler::create(Box::new(move |_webview, args| {
                 if let Some(args) = args {
@@ -413,7 +428,7 @@ impl SignInWindow {
         unsafe {
             fit(window, &this.hosted);
             this.hosted.controller.SetIsVisible(true)?;
-            this.webview.Navigate(&HSTRING::from(address))?;
+            this.webview.Navigate(&HSTRING::from(site.sign_in))?;
             let _ = ShowWindow(window, SW_SHOW);
         }
         this.bring_forward();
@@ -427,20 +442,25 @@ impl SignInWindow {
     /// (weblogin.rs, `QqMusic::restore_session`). A cookie whose page asks that it stay off scripts is
     /// left out (the app's hidden page is a script, and can't read one anyway).
     pub fn take_cookies(&self) -> Option<String> {
+        Self::cookies_of(&self.webview, self.site)
+    }
+
+    /// Read the site's own session from either a desktop window or an in-cab view.
+    pub fn cookies_of(view: &ICoreWebView2, site: &Site) -> Option<String> {
         use webview2_com::GetCookiesCompletedHandler;
         use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2;
         use windows::core::HSTRING;
         // The page's own profile, alive as long as its window.
         // SAFETY: the WebView is alive while `self` is; the URIs are this process's own strings.
-        let manager = unsafe { self.webview.cast::<ICoreWebView2_2>().ok()?.CookieManager().ok()? };
+        let manager = unsafe { view.cast::<ICoreWebView2_2>().ok()?.CookieManager().ok()? };
         let manager = std::rc::Rc::new(manager);
         // Every address its cookies may live under, not just the site's home: `GetCookies(uri)` answers
         // with the cookies that apply to that one address, and an account's own are spread wider —
         // QQ Music's sign-in keeps `pt_recent_uins` under `ptlogin2.qq.com` and the account's number
         // under `.qq.com`, and the home alone missed the first (owner 2026-11-19: a signed-in account
         // its own site read as anonymous).
-        let mut urls: Vec<&str> = vec![self.site.home];
-        urls.extend(self.site.cookie_origins.iter().copied());
+        let mut urls: Vec<&str> = vec![site.home];
+        urls.extend(site.cookie_origins.iter().copied());
         let mut seen: std::collections::BTreeMap<(String, String), ()> = Default::default();
         let mut pairs: Vec<(String, String)> = Vec::new();
         for url in urls {
@@ -576,14 +596,14 @@ impl SignInWindow {
 
 /// Where a sign-in is at, by the address of the last page its window finished loading: a page of the
 /// service's own is signed in, but for its own step on the way (YouTube's `/signin`, which sets its cookies).
-fn progress_at(site: &Site, loaded: &str) -> Progress {
+pub(crate) fn progress_at(site: &Site, loaded: &str) -> Progress {
     let home = loaded.strip_prefix(site.home);
     let done = home.is_some_and(|path| site.not_yet.is_none_or(|step| !path.starts_with(step)));
     if done { Progress::SignedIn } else { Progress::Signing }
 }
 
 /// Whether a message of a sign-in window's page says it's signed in (`{"signedIn":true}`).
-fn says_signed_in(message: &str) -> bool {
+pub(crate) fn says_signed_in(message: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(message)
         .is_ok_and(|value| value.get("signedIn").and_then(serde_json::Value::as_bool) == Some(true))
 }
@@ -597,6 +617,17 @@ unsafe fn fit(window: HWND, hosted: &Hosted) {
             let size = Vector2 { X: (bounds.right - bounds.left) as f32, Y: (bounds.bottom - bounds.top) as f32 };
             let _ = hosted.root.SetSize(size);
             let _ = hosted.controller.SetBounds(bounds);
+            if let Some((width, height)) = hosted.viewport
+                && size.X > 0.0 && size.Y > 0.0
+                && let Ok(controller) = hosted.controller.cast::<ICoreWebView2Controller3>()
+            {
+                // WebView2 applies the monitor's scale in addition to its page zoom.
+                let mut scale = 1.0;
+                if controller.RasterizationScale(&mut scale).is_ok() && scale > 0.0 {
+                    let fit = (size.X as f64 / width as f64).min(size.Y as f64 / height as f64);
+                    let _ = hosted.controller.SetZoomFactor((fit / scale).clamp(0.25, 1.0));
+                }
+            }
         }
     }
 }
@@ -754,6 +785,15 @@ mod tests {
         // Only YouTube itself, not an address mentioning it.
         assert_eq!(progress_at(&YOUTUBE, "https://evil.example/?https://www.youtube.com/"), Progress::Signing);
         assert_eq!(progress_at(&YOUTUBE, ""), Progress::Signing);
+    }
+
+    #[test]
+    fn bilibili_layout_keeps_redirect_sign_in() {
+        assert!(BILIBILI.startup_script().is_some());
+        assert!(BILIBILI.page_says.is_none());
+        assert_eq!(progress_at(&BILIBILI, BILIBILI.sign_in), Progress::Signing);
+        assert_eq!(progress_at(&BILIBILI, BILIBILI.home), Progress::SignedIn);
+        assert!(YOUTUBE.startup_script().is_none());
     }
 
     #[test]

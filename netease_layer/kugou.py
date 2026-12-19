@@ -7,14 +7,14 @@ standard library: no `requests`, no Node.
 What is asked, and of whom:
 
     网易云 goes to `music.163.com`.  KuGou spreads its service over a few hosts, and this file uses the
-    same ones the Android client does:
+    same ones its Android and web clients use:
 
     * `gateway.kugou.com` — the signed (x-router) API: search, the playlist square, a playlist's songs.
     * `mobilecdn.kugou.com/api/v3` — the older open catalog: charts, chart songs, singers, a singer's songs.
     * `lyrics.kugou.com` — lyric search and download (plain LRC).
     * `trackercdn.kugou.com` — where a song's audio is (the open `kgcloudv2` key, no account needed).
 
-Signing is MD5 over the sorted parameters, with the salt the Android build uses (`OIlwieks…`), plus
+Signing is MD5 over the sorted parameters, with the salt of the client that signed in, plus
 the `key` the play url wants (`57ae12eb…`). A song's mid and its device's are the client's own: the
 `mid` is the first half of a GUID's MD5, and `dfid` is left as the guest's `-`, which the service
 accepts for the catalog.
@@ -27,6 +27,7 @@ song calls its title `songname` and its length `duration` while a playlist's cal
 import base64
 import hashlib
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -42,10 +43,11 @@ WEB_UA = (
 )
 
 APPID = 1005
+WEB_APPID = 1014
+WEB_SALT = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
 CLIENTVER = 20489
 ANDROID_SALT = "OIlwieks28dk2k092lksi2UIkp"
 SIGNKEY_SALT = "57ae12eb6890223e355ccfcb74edf70d"
-WEB_SALT = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
 
 TIMEOUT = 20
 
@@ -58,9 +60,12 @@ TRACKER_PPAGE_ID = "463467626,350369493,788954147"
 _GUID = str(uuid.uuid4())
 _MID = str(int(hashlib.md5(_GUID.encode()).hexdigest(), 16))
 
-# The account, once there is one (`token`, `userid`, `nickname`): empty for a guest.
+# The official website (getBaseInfo and infSign) uses a different client from older QR logins.
+_WEB_CLIENT = {"appid": WEB_APPID, "srcappid": 2919, "clientver": 1000, "uuid": _MID}
+
+# The account, once there is one: empty for a guest.
 _lock = threading.Lock()
-_account = {"token": "", "userid": 0, "nickname": "", "avatar": ""}
+_account = {"token": "", "userid": 0, "nickname": "", "avatar": "", "appid": APPID}
 
 
 class KuGouError(Exception):
@@ -76,20 +81,15 @@ def md5(text: str) -> str:
 
 
 def _sign(params: dict, data: str = "") -> str:
-    """The Android signature: salt, the sorted `key=value` pairs, the body, salt."""
+    """The client signature: salt, the sorted `key=value` pairs, the body, salt."""
     parts = []
     for key in sorted(params):
         value = params[key]
         if isinstance(value, (dict, list)):
             value = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
         parts.append(f"{key}={value}")
-    return md5(ANDROID_SALT + "".join(parts) + data + ANDROID_SALT)
-
-
-def _web_sign(params: dict, data: str = "") -> str:
-    """The web signature: the H5 client's, for the login service."""
-    parts = "".join(sorted(f"{key}={params[key]}" for key in params))
-    return md5(WEB_SALT + parts + data + WEB_SALT)
+    salt = WEB_SALT if params.get("appid") == WEB_APPID else ANDROID_SALT
+    return md5(salt + "".join(parts) + data + salt)
 
 
 def _open(request: urllib.request.Request, timeout: int = TIMEOUT):
@@ -139,6 +139,8 @@ def _gateway(
         "kg-rec": "1",
         "kg-rf": "B9EDA08A64250DEFFBCADDEE00F8F25F",
     }
+    if asked["appid"] == WEB_APPID:
+        headers = {"User-Agent": WEB_UA, "Referer": HOME}
     if router:
         headers["x-router"] = router
     if extra:
@@ -477,8 +479,8 @@ def _acct_url(hash_: str, album_id: str = "", quality: str = "128") -> dict:
 
     The open `kgcloudv2` key has no account behind it, so a paid or VIP file answers `status` 2
     (本次请求需要验证) whatever the account is. Its own token opens it instead: `key` mixes the hash,
-    the key salt, the appid, this client's mid and the userid, and the whole query is signed with
-    the Android salt. Without a signed-in account there is nothing to ask with, and `{}` says so.
+    the key salt, the appid, this client's mid and the userid. The query uses the same client
+    as the account's sign-in. Without a signed-in account there is nothing to ask with, and `{}` says so.
 
     `quality` is the tier to ask for (`flac` 无损, `320`, `128`). The service answers with what the
     account may actually hear, which is not always what was asked: the file's own `bitrate` is the
@@ -487,13 +489,14 @@ def _acct_url(hash_: str, album_id: str = "", quality: str = "128") -> dict:
     with _lock:
         token = _account["token"]
         userid = int(_account["userid"] or 0)
+        appid = _account["appid"]
     if not token or not userid:
         return {}
     hash_ = hash_.lower()
     asked = {
         "album_id": str(album_id or 0),
         "album_audio_id": 0,
-        "appid": APPID,
+        "appid": appid,
         "area_code": 1,
         "behavior": "play",
         "cdnBackup": 1,
@@ -503,7 +506,7 @@ def _acct_url(hash_: str, album_id: str = "", quality: str = "128") -> dict:
         "dfid": "-",
         "hash": hash_,
         "IsFreePart": 0,
-        "key": md5(hash_ + SIGNKEY_SALT + str(APPID) + _MID + str(userid)),
+        "key": md5(hash_ + SIGNKEY_SALT + str(appid) + _MID + str(userid)),
         "mid": _MID,
         "module": "",
         "page_id": TRACKER_PAGE_ID,
@@ -517,6 +520,8 @@ def _acct_url(hash_: str, album_id: str = "", quality: str = "128") -> dict:
         "uuid": "-",
         "version": CLIENTVER,
     }
+    if appid == WEB_APPID:
+        asked.update(_WEB_CLIENT, version=_WEB_CLIENT["clientver"])
     asked["signature"] = _sign(asked)
     request = urllib.request.Request(
         "https://gateway.kugou.com/v5/url?" + urllib.parse.urlencode(asked),
@@ -664,16 +669,15 @@ def account_public() -> dict:
 
 def forget() -> None:
     with _lock:
-        _account.update({"token": "", "userid": 0, "nickname": "", "avatar": ""})
+        _account.update({"token": "", "userid": 0, "nickname": "", "avatar": "", "appid": APPID})
     _keep_account()
 
 
-# --- the account: a QR, scanned with KuGou's own phone app -------------------------------------
+# --- the account shared by the desktop and the cabin ---------------------------------------------
 
 # Where the account is kept between runs (the layer is started with a state directory).
 _account_file = ""
-QR_HOST = "https://login-user.kugou.com"
-SRCAPPID = 2919
+HOME = "https://www.kugou.com/"
 
 
 def configure(state_dir: str) -> None:
@@ -692,6 +696,7 @@ def configure(state_dir: str) -> None:
             _account.update(
                 {
                     "token": str(saved.get("token") or ""),
+                    "appid": WEB_APPID if saved.get("appid") == WEB_APPID else APPID,
                     "userid": int(saved.get("userid") or 0),
                     "nickname": str(saved.get("nickname") or ""),
                     "avatar": str(saved.get("avatar") or ""),
@@ -703,68 +708,31 @@ def _keep_account() -> None:
     if not _account_file:
         return
     try:
-        with open(_account_file, "w", encoding="utf-8") as out:
-            json.dump(account(), out, ensure_ascii=False)
+        with _lock, open(_account_file, "w", encoding="utf-8") as out:
+            json.dump(_account, out, ensure_ascii=False)
     except OSError:
         pass
 
 
-def _login_ask(path: str, extra: dict) -> dict:
-    """The login service, signed the H5 way (the one it checks for a QR)."""
-    asked = {
-        "dfid": "-",
-        "mid": _MID,
-        "uuid": "-",
-        "appid": APPID,
-        "clientver": 1000,
-        "clienttime": int(time.time()),
-    }
-    asked.update(extra)
-    asked["signature"] = _web_sign(asked)
-    url = f"{QR_HOST}{path}?{urllib.parse.urlencode(asked)}"
-    return _open(urllib.request.Request(url, headers={"User-Agent": WEB_UA}))
-
-
-def qr_start() -> dict:
-    """A fresh login QR: KuGou's own key and the picture it drew for it."""
-    answer = _login_ask(
-        "/v2/qrcode",
-        {
-            "appid": 1001,
-            "type": 1,
-            "plat": 4,
-            "qrcode_txt": f"https://h5.kugou.com/apps/loginQRCode/html/index.html?appid={APPID}&",
-            "srcappid": SRCAPPID,
-        },
-    )
-    data = answer.get("data") or {}
-    key = str(data.get("qrcode") or "")
-    if not key:
-        raise KuGouError(str(answer.get("error") or "KuGou: no QR"))
-    return {"key": key, "image": str(data.get("qrcode_img") or "")}
-
-
-def qr_state(key: str) -> dict:
-    """How the QR stands: 0 expired, 1 waiting, 2 scanned (to confirm on the phone), 4 signed in."""
-    answer = _login_ask("/v2/get_userinfo_qrcode", {"plat": 4, "appid": APPID, "srcappid": SRCAPPID, "qrcode": key})
-    data = answer.get("data") or {}
-    status = int(data.get("status") or 0)
-    if status == 4:
-        token = str(data.get("token") or "")
-        userid = int(data.get("userid") or 0)
-        if token:
-            with _lock:
-                _account.update(
-                    {
-                        "token": token,
-                        "userid": userid,
-                        # The QR's own answer names who scanned it, where it does.
-                        "nickname": str(data.get("nickname") or data.get("user_name") or ""),
-                        "avatar": _cover(data.get("user_pic") or data.get("pic") or ""),
-                    }
-                )
-            _keep_account()
-    return {"status": status, "account": account()}
+def take_session(session: str) -> bool:
+    """Adopt the account confirmed by KuGou's official dialog, keeping the existing player format."""
+    fields = {}
+    for item in session.split("&"):
+        name, sep, value = item.partition("=")
+        if sep:
+            fields[name] = urllib.parse.unquote(value)
+    uid = fields.get("KugooID", "")
+    token = fields.get("t", "").strip()
+    if not re.fullmatch(r"[0-9]{1,20}", uid) or not int(uid) or not token or token in ("0", "null", "undefined"):
+        return False
+    # KuGou may encode the display name as UTF-16 escapes. Decode just those characters.
+    nickname = re.sub(r"[%\\]u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), fields.get("NickName", ""))
+    nickname = nickname.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    avatar = _cover(fields.get("Pic", ""))
+    with _lock:
+        _account.update(token=token, userid=int(uid), nickname=nickname, avatar=avatar, appid=WEB_APPID)
+    _keep_account()
+    return True
 
 
 # --- 听书 (long audio: the audiobook shelf, its albums and chapters) -----------------------------
@@ -915,17 +883,39 @@ def _favourite(raw: dict) -> dict:
 
 def favourites(page: int = 1, pagesize: int = 30) -> dict:
     """The signed-in account's collected and self-made playlists (`/v7/get_all_list`)."""
+    current = account()
+    if not current["token"]:
+        raise KuGouError("请先登录", 20010)
+    auth = {"userid": current["userid"], "token": current["token"]}
+
+    def fetch(appid):
+        client = {**_WEB_CLIENT, "plat": 4} if appid == WEB_APPID else {"plat": 1}
+        return _gateway(
+            "/v7/get_all_list",
+            {**client, **auth},
+            body={**auth, "total_ver": 979, "type": 2, "page": max(1, page), "pagesize": min(max(pagesize, 1), 50)},
+            router="cloudlist.service.kugou.com",
+        )
+
+    appid = current["appid"]
+    try:
+        answer = fetch(appid)
+    except KuGouError as error:
+        # Some saved web sessions predate the client field. Migrate only after a successful web request.
+        if error.code != 20017 or appid == WEB_APPID:
+            raise
+        appid = WEB_APPID
+        answer = fetch(appid)
+        if answer.get("status") != 1:
+            raise
     with _lock:
-        token = _account["token"]
-        userid = int(_account["userid"] or 0)
-    if not token:
-        raise KuGouError("请先扫码登录", 20010)
-    answer = _gateway(
-        "/v7/get_all_list",
-        {"plat": 1, "userid": userid, "token": token},
-        body={"userid": userid, "token": token, "total_ver": 979, "type": 2, "page": max(1, page), "pagesize": min(max(pagesize, 1), 50)},
-        router="cloudlist.service.kugou.com",
-    )
+        if auth["token"] != _account["token"] or auth["userid"] != _account["userid"]:
+            raise KuGouError("账号已切换", 20010)
+        migrated = _account["appid"] != appid and appid == WEB_APPID
+        if migrated:
+            _account["appid"] = appid
+    if migrated:
+        _keep_account()
     data = answer.get("data")
     if isinstance(data, dict):
         rows = data.get("info") or data.get("list") or data.get("lists") or []
@@ -933,77 +923,3 @@ def favourites(page: int = 1, pagesize: int = 30) -> dict:
         rows = data or []
     playlists = [_favourite(each) for each in rows if isinstance(each, dict)]
     return {"playlists": [each for each in playlists if each["id"]], "more": len(playlists) >= pagesize}
-
-
-# The sign-in window's page (`crates/host/src/signin.rs`, `Site::KUGOU`): the QR, and the phone that scans it.
-# WestPlay opens it in a window of its own on the PC's desktop (`/kugou/login`), so signing in needs the cab's
-# app no more; the page tells the window `{"signedIn": true}` once the layer is signed in (`/kugou/qr/check`
-# status 4), and the window closes itself.
-LOGIN_PAGE = """<!doctype html>
-<meta charset="utf-8">
-<title>登录酷狗音乐</title>
-<style>
-  html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
-         box-sizing: border-box; padding: 24px; font: 15px/1.7 "Microsoft YaHei", "PingFang SC", sans-serif;
-         color: #f2f2f2; background: #141414; text-align: center; }
-  h1 { margin: 0; font-size: 20px; font-weight: 600; }
-  #code { width: 220px; height: 220px; border-radius: 12px; background: #fff; display: flex;
-          align-items: center; justify-content: center; color: #666; font-size: 13px; }
-  #code img { width: 100%; height: 100%; border-radius: 12px; }
-  #state { margin: 0; opacity: .72; min-height: 1.7em; }
-  #again { display: none; border: 0; border-radius: 9px; padding: 9px 18px; font: inherit;
-           background: #fff; color: #141414; cursor: pointer; }
-  #again:hover { background: #e6e6e6; }
-</style>
-<h1>登录酷狗音乐</h1>
-<div id="code">正在取二维码…</div>
-<p id="state"></p>
-<button id="again">二维码过期，重新加载</button>
-<script>
-  const code = document.getElementById('code')
-  const state = document.getElementById('state')
-  const again = document.getElementById('again')
-  let key = ''
-  let busy = false
-  const tell = (message) => { try { window.chrome.webview.postMessage(message) } catch (e) {} }
-  async function deal() {
-    busy = true
-    again.style.display = 'none'
-    state.textContent = '正在取二维码…'
-    code.textContent = '正在取二维码…'
-    try {
-      const answer = await (await fetch('/kugou/qr')).json()
-      key = answer.key
-      code.innerHTML = '<img alt="酷狗音乐登录二维码" src="' + answer.image + '">'
-      state.textContent = '打开酷狗音乐的“扫一扫”，扫这个二维码登录'
-      busy = false
-      setTimeout(tick, 900)
-    } catch (e) {
-      code.textContent = '二维码取不到'
-      state.textContent = '连不上酷狗音乐的服务，点下面重新加载'
-      again.style.display = 'inline-block'
-    }
-  }
-  async function tick() {
-    if (!key || busy) return
-    try {
-      const answer = await (await fetch('/kugou/qr/check?key=' + encodeURIComponent(key))).json()
-      if (answer.status === 4) {
-        state.textContent = '已登录，这个窗口马上关掉'
-        tell({ signedIn: true })
-        return
-      }
-      if (answer.status === 0) {
-        state.textContent = '二维码过期了，点下面重新加载'
-        again.style.display = 'inline-block'
-        return
-      }
-      if (answer.status === 2) state.textContent = '已扫码，请在手机上点“确认登录”'
-    } catch (e) {}
-    setTimeout(tick, 1200)
-  }
-  again.addEventListener('click', deal)
-  deal()
-</script>
-"""
