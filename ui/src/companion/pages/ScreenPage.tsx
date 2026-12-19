@@ -113,7 +113,7 @@ function GpuChooser({ status, settings: state, cw }: Pick<PageProps, 'status' | 
   if (!settings || adapters.length < 2) return null
   const chosen = adapters.some((adapter) => adapter.id === settings.graphics.gpu) ? settings.graphics.gpu : null
   const choose = (gpu: string | null) => {
-    if (gpu !== settings.graphics.gpu) void update({ ...settings, graphics: { gpu } })
+    if (gpu !== settings.graphics.gpu) void update({ ...settings, graphics: { ...settings.graphics, gpu } })
   }
   return (
     <>

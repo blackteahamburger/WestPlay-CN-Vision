@@ -1,46 +1,82 @@
-import type { TruckInfo } from '../../shared/host'
-import type { OemStripId } from './oem'
+import type { GpsReceiver, TruckInfo } from '../../shared/host'
+import type { OemStrip, OemStripInsets } from './oem'
+import stock from '../../../../crates/shared/screens/stock.json'
+import addons from '../../../../crates/shared/screens/addons.json'
 
-/**
- * The kinds of in-cabin screen WestPlay is drawn on: the game's GPS layouts the mod patches, in the order of
- * crates/shared/screen_layouts.txt (the order sets each layout's screen texture size; a test checks it). The
- * plugin reports which one the game is drawing.
- */
-export const SCREEN_LAYOUT_IDS = [
-  'generic',
-  'daf-2021',
-  'scania-2025',
-  'renault-t-2024',
-  'iveco-sway',
-  'scania-2025-advanced',
-  'volvo-fh',
-  'tablet',
-  'ob-gps',
-  'scania-touring',
-  'man-lions-24',
-  'man-tgx-2020',
-  'bronco-24',
-  'f150-2023',
-  'cascadia',
-  'vnl',
-  'vnl-new',
-  'westernstar-57x',
-  'volvo-9700-dd',
-] as const
+const catalog = { ...stock, ...addons }
+export type ScreenLayoutId = keyof typeof catalog
+export type OemStripId = {
+  [Id in ScreenLayoutId]: (typeof catalog)[Id] extends { profile: { insets: OemStripInsets } } ? Id : never
+}[ScreenLayoutId]
 
-export type ScreenLayoutId = (typeof SCREEN_LAYOUT_IDS)[number]
+// JSON imports widen literal strings. Check the profile shape statically,
+// then verify strip references against the catalog in the layout tests.
+type ProfileData = Omit<ScreenProfile, 'oemStrip'> & { oemStrip: string | null }
+interface Layout<Profile extends ProfileData = ScreenProfile> {
+  slot: number
+  pageHeight: number
+  bus?: boolean
+  profile?: Profile & { insets?: OemStripInsets }
+  models?: Record<string, { profile?: Profile; glass?: object }>
+}
+
+// The texture slot belongs to the layout, independent of which file defines it.
+const layouts = (catalog satisfies Record<ScreenLayoutId, Layout<ProfileData>>) as Record<ScreenLayoutId, Layout>
+export const SCREEN_LAYOUT_IDS = (Object.keys(layouts) as ScreenLayoutId[]).sort((a, b) => layouts[a].slot - layouts[b].slot)
+
+// Each strip is defined once on its own layout. Other profiles can share it.
+export const OEM_STRIPS = {} as Record<OemStripId, OemStrip>
+for (const id of SCREEN_LAYOUT_IDS) {
+  const entry = layouts[id]
+  if (!entry.profile?.insets) continue
+  const { insets, ...profile } = entry.profile
+  OEM_STRIPS[id as OemStripId] = { name: profile.name, insets }
+  layouts[id] = { ...entry, profile }
+}
+
+// Adaptive receivers have no fixed texture index or page height.
+export type ScreenLayout = ScreenLayoutId | 'adaptive'
+
+interface Display {
+  truck: TruckInfo | null
+  screenLayout: ScreenLayout | null
+  gpsReceivers: Record<string, GpsReceiver>
+  tabletController?: boolean
+}
+
+export function declaredReceiver({ truck, gpsReceivers }: Display): GpsReceiver | undefined {
+  if (!truck) return undefined
+  const id = modelId(truck)
+  return Object.hasOwn(gpsReceivers, id) ? gpsReceivers[id] : undefined
+}
+
+export function canHandOver(state: Display): boolean {
+  // The original tablet page has no vehicle navigation handover.
+  if (state.screenLayout === 'tablet' || state.tabletController) return false
+  if (state.screenLayout === 'adaptive') return declaredReceiver(state)?.navigation === true
+  return true
+}
+
+export function showBrand(state: Display): boolean {
+  if (state.tabletController) return false
+  if (state.screenLayout !== 'adaptive') return state.screenLayout !== 'tablet'
+  const receiver = declaredReceiver(state)
+  return !!receiver && receiver.splash !== 'skip'
+}
+
+export function receiverLogo(state: Display): string | undefined {
+  if (state.screenLayout !== 'adaptive' || state.tabletController) return undefined
+  const receiver = declaredReceiver(state)
+  return receiver?.splash === 'custom' ? receiver.logo : undefined
+}
 
 export function isScreenLayoutId(value: unknown): value is ScreenLayoutId {
   return SCREEN_LAYOUT_IDS.includes(value as ScreenLayoutId)
 }
 
-/** The layouts the game draws on a coach's own screen (crates/shared/src/lib.rs `BUS_LAYOUTS`, the same list): the
- * cabin is in a coach, passenger job or not (the timetable app's place on Home). */
-export const BUS_LAYOUTS: readonly ScreenLayoutId[] = ['ob-gps', 'scania-touring', 'man-lions-24', 'volvo-9700-dd']
-
 /** Whether the screen is a coach's: the player is in passenger mode. */
-export function isBusLayout(layout: ScreenLayoutId | null): boolean {
-  return layout !== null && BUS_LAYOUTS.includes(layout)
+export function isBusLayout(layout: ScreenLayout | null): boolean {
+  return layout !== null && layout !== 'adaptive' && layouts[layout].bus === true
 }
 
 /** The app's frame size: the canvas every screen layout is designed on. */
@@ -54,30 +90,7 @@ export const SCREEN_HEIGHT = 720
  * SCREEN_HEIGHT rows, and the game stretches it back.
  */
 export function pageHeight(layout: ScreenLayoutId | null): number {
-  return (layout && PAGE_HEIGHTS[layout]) ?? SCREEN_HEIGHT
-}
-
-const PAGE_HEIGHTS: Partial<Record<ScreenLayoutId, number>> = {
-  generic: 793,
-  'scania-2025': 784,
-  'scania-2025-advanced': 711,
-  'iveco-sway': 717,
-  'volvo-fh': 731,
-  tablet: 898,
-  // A bus not known yet: Oyuncuyusbis' tablet's (each bus's glass its own: the host lays the page out on it).
-  'ob-gps': 744,
-  'scania-touring': 730,
-  'man-lions-24': 784,
-  'volvo-9700-dd': 697,
-  // The MAN TGX 2020's panel: its display is the left 956 x 540 of it (the lion badge and the front mirror's
-  // screen take the rest), 1.770:1, so 723 — the page on that part, not stretched over the whole panel.
-  'man-tgx-2020': 723,
-  'bronco-24': 800,
-  'f150-2023': 800,
-  cascadia: 480,
-  vnl: 768,
-  'vnl-new': 720,
-  'westernstar-57x': 480,
+  return layout === null ? SCREEN_HEIGHT : layouts[layout].pageHeight
 }
 
 /** Frame pixels (SCREEN_WIDTH x SCREEN_HEIGHT, as a screen's script and the truck's strip are measured) as the
@@ -127,9 +140,13 @@ export interface ScreenProfile {
   edge?: number
 }
 
-/** The WestPlay button's size, and its margin from the CarPlay area's corner (shell.css --edge). */
-export const RETURN_BUTTON_SIZE = 72
 const RETURN_BUTTON_MARGIN = 32
+
+/** 72 at 1280 by 720. Keep a usable target on shallow displays, independent
+ * of the player's app icon setting and the order of the axes. */
+export function returnButtonSize(width: number, height: number): number {
+  return Math.max(48, Math.round(Math.min(width, height) / 10))
+}
 
 /** The WestPlay button's centre while the screen is handed to the truck, in the page's pixels on `layout`'s
  * screen. `areaLeft`: where CarPlay starts. */
@@ -137,118 +154,17 @@ export function returnButtonCentre(
   profile: ScreenProfile,
   areaLeft: number,
   layout: ScreenLayoutId | null,
+  size = 72,
+  width = SCREEN_WIDTH,
+  height = pageHeight(layout),
 ): { x: number; y: number } {
-  const half = RETURN_BUTTON_SIZE / 2
   const spot = profile.returnButton
-  return spot
-    ? { x: spot.x, y: pageRows(spot.y, layout) }
-    : { x: areaLeft + RETURN_BUTTON_MARGIN + half, y: RETURN_BUTTON_MARGIN + half }
+  // A profile's spot belongs to the full OEM frame. The ordinary corner
+  // belongs to the available area, after the original strip has been reserved.
+  if (spot) return { x: (spot.x * width) / SCREEN_WIDTH, y: (spot.y * height) / SCREEN_HEIGHT }
+  const offset = (RETURN_BUTTON_MARGIN * size) / 72 + size / 2
+  return { x: areaLeft + offset, y: offset }
 }
-
-export interface ProfileEntry {
-  layout: ScreenLayoutId
-  /** Only these truck models (SDK model ids without the `vehicle.` prefix, e.g. `scania.s_2016`). */
-  models?: readonly string[]
-  profile: ScreenProfile
-}
-
-/** The Scania Smart Dash (10.1", 23.4 x 14.3 cm): tuned in the cab. */
-const SMART_DASH: ScreenProfile = {
-  name: 'Scania Smart Dash',
-  oemStrip: 'scania-2025',
-  // A larger display than the DAF's: everything a little smaller, so the Home grid gets a fifth column.
-  scale: 0.9,
-  // The stock map has round buttons in a column right of the strip (menu and search at the top, recentre
-  // below; ui/dashboard/scania_2025_gps.sii, x 137-197 of 1440): WestPlay's goes in the free stretch
-  // between them, like one of the dash's own.
-  returnButton: { x: 148, y: 308 },
-  // Its rim (the screen beyond the image) in the colour of the dash's own strip below the screen
-  // (scania_2025_gps.sii: FF130F0D, alpha-blue-green-red, on white).
-  rim: '#0d0f13',
-}
-
-/**
- * Screens tuned in the cab, truck by truck. An entry with `models` applies to those trucks only and wins
- * over the entry for its layout alone (one layout can sit in several trucks with different screen sizes).
- */
-const PROFILES: readonly ProfileEntry[] = [
-  // Its sidebar ends above the DAF's strip, short for three apps in its middle (owner 2026-11-13) and both buttons: the
-  // apps, the buttons and the Home button from the bottom closer, chosen by eye from several, so the apps stay in the
-  // middle, the truck nearer the Home button than them, and the Home button clear of the round end.
-  {
-    layout: 'daf-2021',
-    profile: {
-      name: 'DAF 2021',
-      oemStrip: 'daf-2021',
-      scale: 1,
-      sidebarGaps: { apps: 10, homeBottom: 40, buttons: 18 },
-    },
-  },
-  {
-    layout: 'generic',
-    models: ['scania.s_2016', 'scania.r_2016'],
-    profile: {
-      name: 'Scania 7"',
-      oemStrip: null,
-      // A small screen (about 15 cm across) shown at 254 x 157 pixels of the game's: everything about 1.7
-      // times larger, for the same real size of text as on the DAF's screen (the Home grid has fewer columns).
-      scale: 1.7,
-      // Three sidebar apps, as every screen's (owner 2026-11-13: "clearly enough space"; two since 2026-10-21, when
-      // its sidebar's buttons and spacing took more).
-      // Its margin and the gaps between its panels smaller than every other screen's 16, for the room (owner
-      // 2026-11-03).
-      edge: 10,
-    },
-  },
-  { layout: 'scania-2025', profile: SMART_DASH },
-  {
-    layout: 'scania-2025-advanced',
-    profile: {
-      ...SMART_DASH,
-      name: 'Scania Smart Dash Advanced',
-      // The same screen's script on a larger display (12.9", 31.5 x 17.5 cm: 1.35 times as wide, 1.22 as
-      // tall). The 10.1"'s 0.9 by the screens' diagonals (0.78) would be 0.7, the same real size; at that,
-      // Maps' small print was too small to read (owner 2026-10-21), so a little larger than the 10.1".
-      scale: 0.78,
-      // Its sidebar is taller in the UI's own units: room for all four.
-      recents: 4,
-    },
-  },
-  // Volvo FH 2021 and 2024: the whole screen, at the DAF's sizing until tuned in the cab (owner 2026-10-21).
-  { layout: 'volvo-fh', profile: { name: 'Volvo FH', oemStrip: null, scale: 1 } },
-  // WestPlay's tablet, in any truck: an iPad Air's glass, 23.2 x 16.3 cm, the page laid out at its 1.425:1
-  // (crates/shared page_height), at the DAF's sizing. Its glass shows the frame whole. Its sidebar's icons a quarter
-  // larger and its Home button twice the size, chosen by the owner from drawings of it (2026-11-11: smaller than a
-  // finger could touch).
-  {
-    layout: 'tablet',
-    profile: { name: 'WestPlay tablet', oemStrip: null, scale: 1, sidebarIcons: 1.25, sidebarButtons: 2 },
-  },
-  // Oyuncuyusbis' coaches (mods), each on its Gps part (owner 2026-11-16: "all four busses get them in their GPS tablet
-  // part just like Setra"): the Setra S 516 HD/2's and the Travego's tablet (20.1 x 12.2 cm), the Setra S 531 DT's
-  // GPS (17.6 x 10.8 cm), the MAN Lion's Coach's the game's portable navigator (13.1 x 7.3 cm). The host lays the page
-  // out on each one's glass, in its shape (crates/shared page_place): at the DAF's sizing until tuned in the cab.
-  { layout: 'ob-gps', models: ['setra516hd'], profile: { name: 'Setra S 516 HD/2', oemStrip: null, scale: 1 } },
-  {
-    layout: 'ob-gps',
-    models: ['t16shd'],
-    profile: { name: 'Mercedes-Benz Travego 16 SHD', oemStrip: null, scale: 1 },
-  },
-  { layout: 'ob-gps', models: ['setradt531'], profile: { name: 'Setra S 531 DT', oemStrip: null, scale: 1 } },
-  { layout: 'ob-gps', models: ['manlions'], profile: { name: "MAN Lion's Coach", oemStrip: null, scale: 1 } },
-  // The Coaches DLC's (owner 2026-11-12: their real ones have CarPlay), each on its own screen, the page laid out at
-  // its display's shape (crates/shared page_height). The Scania Touring's 19.4 x 11.1 cm at the DAF's sizing, as the
-  // Volvo FH's of its size.
-  { layout: 'scania-touring', profile: { name: 'Scania Touring', oemStrip: null, scale: 1 } },
-  // The MAN Lion's Coach's 15.7 x 9.6 cm: at the DAF's 1 everything too small, at its real size (1.43) far too large
-  // (owner 2026-11-12, 13). At 1.2, chosen by eye in the cab preview: three columns of apps. Two sidebar apps (owner
-  // 2026-11-13, after seeing three).
-  { layout: 'man-lions-24', profile: { name: "MAN Lion's Coach (2024)", oemStrip: null, scale: 1.2, recents: 2 } },
-  // The Coaches DLC's Volvo 9700 DD, on its centre screen as the MAN Lion's Coach is on its own (the same 1.2 and
-  // two sidebar apps: PR 9, its page laid out at the display's shape by `page_height`).
-  { layout: 'volvo-9700-dd', profile: { name: 'Volvo 9700 DD', oemStrip: null, scale: 1.2, recents: 2 } },
-  { layout: 'man-tgx-2020', profile: { name: 'MAN TGX 2020', oemStrip: null, scale: 1 } },
-]
 
 /** The sidebar's buttons on every screen: the tablet's twice their first size (owner 2026-11-11: smaller than a finger
  * could touch), then every screen's (owner 2026-11-12: "too small globally"). At twice, beside a sidebar app of the
@@ -260,24 +176,13 @@ export const SIDEBAR_BUTTONS = 1.6
 export const FALLBACK_PROFILE: ScreenProfile = { name: 'Default', oemStrip: null, scale: 1 }
 
 /** The profile for the screen the game draws WestPlay on (`layout` is null until it has drawn one). */
-export function screenProfile(layout: ScreenLayoutId | null, truck: TruckInfo | null): ScreenProfile {
-  return findProfile(PROFILES, layout, truck)
-}
-
-export function findProfile(
-  entries: readonly ProfileEntry[],
-  layout: ScreenLayoutId | null,
-  truck: TruckInfo | null,
-): ScreenProfile {
-  if (layout === null) return FALLBACK_PROFILE
-  const model = truck ? modelId(truck) : null
-  const candidates = entries.filter((entry) => entry.layout === layout)
-  const forModel = candidates.find((entry) => model !== null && entry.models?.includes(model))
-  const forLayout = candidates.find((entry) => entry.models === undefined)
-  return (forModel ?? forLayout)?.profile ?? FALLBACK_PROFILE
+export function screenProfile(layout: ScreenLayout | null, truck: TruckInfo | null): ScreenProfile {
+  if (layout === null || layout === 'adaptive') return FALLBACK_PROFILE
+  const { models, profile } = layouts[layout]
+  return (truck && models?.[modelId(truck)]?.profile) ?? profile ?? FALLBACK_PROFILE
 }
 
 /** `vehicle.scania.s_2016` -> `scania.s_2016` (the SDK reports the id with or without the prefix). */
-function modelId(truck: TruckInfo): string {
+export function modelId(truck: TruckInfo): string {
   return truck.id.replace(/^vehicle\./, '')
 }

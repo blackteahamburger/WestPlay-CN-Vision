@@ -1,0 +1,237 @@
+{
+  "generic": {
+    "slot": 0,
+    "pageHeight": 793,
+    "scripts": [
+      "ui/gps.sii"
+    ],
+    "models": {
+      "scania.s_2016": {
+        "profile": {
+          "name": "Scania 7\"",
+          "oemStrip": null,
+          "scale": 1.7,
+          "edge": 10
+        }
+      },
+      "scania.r_2016": {
+        "profile": {
+          "name": "Scania 7\"",
+          "oemStrip": null,
+          "scale": 1.7,
+          "edge": 10
+        }
+      },
+      "scania.s_2024e": {}
+    }
+  },
+  "daf-2021": {
+    "slot": 1,
+    "pageHeight": 720,
+    "scripts": [
+      "ui/dashboard/daf_2021_gps.sii",
+      "ui/dashboard/daf_xf_electric_gps.sii",
+      "ui/dashboard/daf_xf_electric_uk_gps.sii",
+      "ui/dashboard/daf_xd_gps.sii"
+    ],
+    "profile": {
+      "name": "DAF 2021",
+      "oemStrip": "daf-2021",
+      "scale": 1,
+      "sidebarGaps": {
+        "apps": 10,
+        "homeBottom": 40,
+        "buttons": 18
+      },
+      "insets": {
+        "left": 0,
+        "bottom": 106
+      }
+    }
+  },
+  "scania-2025": {
+    "slot": 2,
+    "pageHeight": 784,
+    "scripts": [
+      "ui/dashboard/scania_2025_gps.sii"
+    ],
+    "profile": {
+      "name": "Scania Smart Dash",
+      "oemStrip": "scania-2025",
+      "scale": 0.9,
+      "returnButton": {
+        "x": 148,
+        "y": 308
+      },
+      "rim": "#0d0f13",
+      "insets": {
+        "left": 96,
+        "bottom": 80
+      }
+    }
+  },
+  "renault-t-2024": {
+    "slot": 3,
+    "pageHeight": 720,
+    "scripts": [
+      "ui/dashboard/renault_t_2024_gps.sii"
+    ]
+  },
+  "iveco-sway": {
+    "slot": 4,
+    "pageHeight": 717,
+    "scripts": [
+      "ui/dashboard/iveco_sway_ic10_gps.sii",
+      "ui/dashboard/iveco_sway_ic10_gps_mph.sii"
+    ],
+    "models": {
+      "iveco.sway": {},
+      "man.tgx_2020": {}
+    }
+  },
+  "scania-2025-advanced": {
+    "slot": 5,
+    "pageHeight": 711,
+    "scripts": [
+      "ui/dashboard/westplay_scania_2025_advanced_gps.sii"
+    ],
+    "profile": {
+      "name": "Scania Smart Dash Advanced",
+      "oemStrip": "scania-2025",
+      "scale": 0.78,
+      "returnButton": {
+        "x": 148,
+        "y": 308
+      },
+      "rim": "#0d0f13",
+      "recents": 4
+    }
+  },
+  "volvo-fh": {
+    "slot": 6,
+    "pageHeight": 731,
+    "scripts": [
+      "ui/dashboard/volvo_fh_2021_gps.sii",
+      "ui/dashboard/volvo_fh_2021_mph_gps.sii",
+      "ui/dashboard/volvo_fh_2024_gps.sii",
+      "ui/dashboard/volvo_fh_2024_mph_gps.sii"
+    ],
+    "profile": {
+      "name": "Volvo FH",
+      "oemStrip": null,
+      "scale": 1
+    }
+  },
+  "tablet": {
+    "slot": 7,
+    "pageHeight": 898,
+    "scripts": [],
+    "profile": {
+      "name": "WestPlay tablet",
+      "oemStrip": null,
+      "scale": 1,
+      "sidebarIcons": 1.25,
+      "sidebarButtons": 2
+    }
+  },
+  "scania-touring": {
+    "slot": 9,
+    "pageHeight": 730,
+    "scripts": [
+      "ui/dashboard/scania_touring_23_gps.sii"
+    ],
+    "bus": true,
+    "profile": {
+      "name": "Scania Touring",
+      "oemStrip": null,
+      "scale": 1
+    }
+  },
+  "man-lions-24": {
+    "slot": 10,
+    "pageHeight": 784,
+    "scripts": [
+      "ui/dashboard/man_lions_24_gps.sii"
+    ],
+    "bus": true,
+    "profile": {
+      "name": "MAN Lion's Coach (2024)",
+      "oemStrip": null,
+      "scale": 1.2,
+      "recents": 2
+    }
+  },
+  "man-tgx-2020": {
+    "slot": 11,
+    "pageHeight": 723,
+    "scripts": [
+      "ui/dashboard/man_tgx_2020_gps.sii"
+    ],
+    "profile": {
+      "name": "MAN TGX 2020",
+      "oemStrip": null,
+      "scale": 1
+    }
+  },
+  "bronco-24": {
+    "slot": 12,
+    "pageHeight": 800,
+    "scripts": [
+      "ui/dashboard/ford_bronco_gps_24.sii"
+    ]
+  },
+  "f150-2023": {
+    "slot": 13,
+    "pageHeight": 800,
+    "scripts": [
+      "ui/dashboard/ford_f150_gps_23.sii"
+    ]
+  },
+  "cascadia": {
+    "slot": 14,
+    "pageHeight": 480,
+    "scripts": [
+      "ui/dashboard/freightliner_cascadia_2024_gps.sii"
+    ]
+  },
+  "vnl": {
+    "slot": 15,
+    "pageHeight": 768,
+    "scripts": [
+      "ui/dashboard/volvo_vnl2018_gps.sii"
+    ]
+  },
+  "vnl-new": {
+    "slot": 16,
+    "pageHeight": 720,
+    "scripts": [
+      "ui/dashboard/volvo_vnl2025_gps.sii"
+    ]
+  },
+  "westernstar-57x": {
+    "slot": 17,
+    "pageHeight": 480,
+    "scripts": [
+      "ui/dashboard/westernstar_57x_gps.sii"
+    ]
+  },
+  "volvo-9700-dd": {
+    "slot": 18,
+    "pageHeight": 697,
+    "scripts": [
+      "ui/dashboard/volvo_9700_23_gps.sii"
+    ],
+    "bus": true,
+    "profile": {
+      "name": "Volvo 9700 DD",
+      "oemStrip": null,
+      "scale": 1.2,
+      "recents": 2
+    }
+  },
+  "cluster": {
+    "slot": 19,
+    "pageHeight": 480,
+    "scripts": []
+  }
+}

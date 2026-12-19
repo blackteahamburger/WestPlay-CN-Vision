@@ -16,7 +16,6 @@ pub mod probe;
 pub mod route_feed;
 
 use std::cell::UnsafeCell;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering, fence};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
@@ -32,195 +31,21 @@ pub fn bridge_name() -> String {
     format!("Local\\WestPlay.Bridge.v{BRIDGE_VERSION}")
 }
 pub const BRIDGE_MAGIC: u32 = u32::from_le_bytes(*b"WPB7");
-/// Bumped with every change in the bridge's layout: 33 adds the cluster's own key (I) to the plugin's block, after
-/// the telemetry's parking lights (32). A plugin of an older layout left in a running game then reads nothing rather
-/// than another's blocks.
-pub const BRIDGE_VERSION: u32 = 33;
+/// Version 36 shares just the controller and cluster. Update the app and game plugin together.
+pub const BRIDGE_VERSION: u32 = 36;
 
 /// Size of the app's frames, and the base size of the screen textures in the mod (`westplay_setup::game_mod`
 /// builds them from these).
 pub const SCREEN_WIDTH: u32 = 1280;
 pub const SCREEN_HEIGHT: u32 = 720;
 
-/// Height of the app's one frame texture: the cabin page's frame on its top [`SCREEN_HEIGHT`] rows, the
-/// instrument cluster page's on the [`SCREEN_HEIGHT`] below them (the cluster layout, [`CLUSTER`]).
+pub mod receiver;
+
+/// The controller frame and the independent instrument cluster, stacked vertically.
 pub const FRAME_HEIGHT: u32 = SCREEN_HEIGHT * 2;
 
-/// The instrument cluster layout's id: WestPlay's page on the truck's own cluster display (`dashboard_path`
-/// scripts the mod patches the same way it patches the GPS screens'), laid out at [`CLUSTER_PAGE_HEIGHT`] and
-/// shown on the cluster script's whole window. Read-only: the cluster takes no clicks.
-pub const CLUSTER: &str = "cluster";
-/// The cluster page's layout height, its width [`SCREEN_WIDTH`]: the 1440 x 540 windows the game's digital
-/// clusters draw in (1280 x 480 is 2.667:1, as those are).
-pub const CLUSTER_PAGE_HEIGHT: u32 = 480;
-
-/// One kind of in-cabin screen: the GPS UI scripts the mod patches for it (none for WestPlay's tablet, whose
-/// model shows the texture itself). See `screen_layouts.txt`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ScreenLayout {
-    /// Stable identifier the UI picks its screen profile by, e.g. `scania-2025`.
-    pub id: &'static str,
-    /// The game's scripts, e.g. `ui/dashboard/scania_2025_gps.sii`: usually one, or the same screen's in
-    /// km/h and in mph (the Iveco S-Way's), sharing the layout's texture.
-    pub gps_scripts: &'static [&'static str],
-}
-
-impl ScreenLayout {
-    /// Height of the screen texture of the layout at `index`: `SCREEN_HEIGHT` plus the index, so each
-    /// layout's texture can be recognised by its size. The extra rows repeat the frame's bottom row.
-    pub fn texture_height(index: usize) -> u32 {
-        SCREEN_HEIGHT + index as u32
-    }
-}
-
-/// All screen layouts, in `screen_layouts.txt` order (the order defines the texture sizes).
-pub fn screen_layouts() -> &'static [ScreenLayout] {
-    static LAYOUTS: LazyLock<Vec<ScreenLayout>> =
-        LazyLock::new(|| parse_screen_layouts(include_str!("../screen_layouts.txt")));
-    &LAYOUTS
-}
-
-/// The height WestPlay's page is laid out at on the layout at `index` (in [`screen_layouts`]), its width
-/// [`SCREEN_WIDTH`]: the frame's own, but where the game shows the frame in another shape. The stock screen
-/// (`generic`, WestPlay's only in the Scania S and R's 7" display) shows it on a display of 1.615:1 (its model's
-/// screen piece: PLAN.md section C), stretching 16:9 to that: laid out at 1280 x 793, of that shape, and
-/// squeezed into the frame by the app, the page shows as laid out (owner 2026-10-21). WestPlay's tablet, an iPad
-/// Air 5 (owner 2026-10-27), shows the frame's 720 rows whole on its glass, 23.16 x 16.25 cm (1.425:1, its
-/// model's: crates/setup tablet.rs): laid out at 1280 x 898. Oyuncuyusbis' coaches' Gps parts each its own shape, the
-/// bus's glass ([`glass`], [`page_place`]); here the Setra S 516 HD/2's and the Travego's tablet's, for a bus not
-/// known yet. The trucks' own screens likewise, each the shape of the part of it
-/// its display shows (its model's `gps.tobj` piece: its corners and their texture coordinates, 2026-11-03; the
-/// image goes on that part alone, crates/setup game_mod.rs `SHOWN_PARTS`), the UI laid out to fit it, not
-/// stretched to it (owner 2026-11-03): the Scania Smart Dash's 23.44 x 14.35 cm (1.633:1), the Smart Dash
-/// Advanced's 31.51 x 17.49 cm (1.801:1), the Iveco S-Way's 22.25 x 12.46 cm (1.786:1), the Volvo FH's (2021 and
-/// 2024) 19.87 x 11.35 cm (1.750:1); the DAF 2021's 22.37 x 12.58 cm and the Renault T 2024's 19.93 x 11.21 cm,
-/// 16:9, the frame's own; the Road Trip DLC's Ford Bronco (2024) and F-150 (2023), their centre displays' UI
-/// 1280 x 800 (1.6:1, each script's `display1` group); the Freightliner Cascadia's digital dash and the Western
-/// Star 57X, 1440 x 540 (2.667:1, their scripts' whole window); the Volvo VNL's 7" screen 800 x 480 (1.667:1)
-/// and 9" screen 1280 x 720 (16:9).
-pub fn page_height(index: usize) -> u32 {
-    match screen_layouts().get(index).map(|layout| layout.id) {
-        Some("generic") => 793,
-        Some("scania-2025") => 784,
-        Some("scania-2025-advanced") => 711,
-        Some("iveco-sway") => 717,
-        Some("volvo-fh") => 731,
-        Some("tablet") => 898,
-        // Oyuncuyusbis' tablet's glass (`OB_TABLET`), each bus's its own in `page_place`.
-        Some("ob-gps") => 744,
-        Some("scania-touring") => 730,
-        Some("man-lions-24") => 784,
-        Some("bronco-24") => 800,
-        Some("f150-2023") => 800,
-        Some("cascadia") => 480,
-        Some("vnl") => 768,
-        Some("vnl-new") => 720,
-        // The Volvo 9700 DD's centre display measures 14.26 x 7.77 cm on its interior model.
-        Some("volvo-9700-dd") => 697,
-        Some("westernstar-57x") => 480,
-        // The MAN TGX 2020's panel: its display is the left 956 x 540 of the 1440-wide panel (the lion badge and
-        // the front mirror's screen take the rest; crates/setup game_mod.rs `SHOWN_PARTS`), 1.770:1, so 1280 x 723.
-        Some("man-tgx-2020") => 723,
-        // The game's digital clusters' windows (1440 x 540: the MAN TGX 2020's, the Scania 2025's, the DAF XF
-        // Electric's, the Volvo FH 2021's, the Renault T 2024's), 2.667:1 as this page is.
-        Some(CLUSTER) => CLUSTER_PAGE_HEIGHT,
-        _ => SCREEN_HEIGHT,
-    }
-}
-
-/// Where the page goes on the frame for a screen: the part of the frame it covers (frame pixels: from its left and
-/// top, its width and rows), and the height it's laid out at (its width the part's): the page squeezed into those
-/// rows, as the game stretches them back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PagePlace {
-    pub left: u32,
-    pub top: u32,
-    pub width: u32,
-    pub rows: u32,
-    pub height: u32,
-}
-
-/// The page's place on the layout at `index` in the truck `truck_id` (the SDK's id, with or without its `vehicle.`
-/// prefix): the whole frame laid out [`page_height`] tall, but on a bus's Gps part ([`glass`]) just its glass.
-pub fn page_place(index: usize, truck_id: &str) -> PagePlace {
-    match glass(index, truck_id) {
-        Some(glass) => glass.place(),
-        None => PagePlace { left: 0, top: 0, width: SCREEN_WIDTH, rows: SCREEN_HEIGHT, height: page_height(index) },
-    }
-}
-
-/// A screen's glass on a part whose script WestPlay's image covers whole: the part of the image it shows (fractions
-/// of it, from its left and its top) and its size (centimetres, from its model's screen piece: its corners and their
-/// texture coordinates, `examples/cab_model` CAB_VERTS; the texture's rows counted from its bottom).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Glass {
-    pub left: f64,
-    pub right: f64,
-    pub top: f64,
-    pub bottom: f64,
-    pub width_cm: f64,
-    pub height_cm: f64,
-}
-
-impl Glass {
-    /// The page on this glass: the frame's pixels it shows, each edge rounded outward (none of what's under the page
-    /// shows at the glass's edge: the toy GPS's map showed a pixel's line at the Setra's tablet's edge, owner
-    /// 2026-10-26), laid out at the glass's shape.
-    pub fn place(&self) -> PagePlace {
-        let (width, rows) = (f64::from(SCREEN_WIDTH), f64::from(SCREEN_HEIGHT));
-        let (left, right) = ((self.left * width).floor(), (self.right * width).ceil());
-        let (top, bottom) = ((self.top * rows).floor(), (self.bottom * rows).ceil());
-        let width = right - left;
-        let height = (width * self.height_cm / self.width_cm).round();
-        PagePlace {
-            left: left as u32,
-            top: top as u32,
-            width: width as u32,
-            rows: (bottom - top) as u32,
-            height: height as u32,
-        }
-    }
-}
-
-/// Oyuncuyusbis' tablet part ("Gps", `knsgps` and `knsgps2`), the Setra S 516 HD/2's and the Travego 16 SHD's alike
-/// (2026-11-16: the same screen piece in all three models): 20.12 x 12.21 cm.
-const OB_TABLET: Glass =
-    Glass { left: 0.0214, right: 0.9786, top: 0.0214, bottom: 0.9786, width_cm: 20.12, height_cm: 12.21 };
-
-/// The bus whose Gps part draws the game's toy GPS (`ob-gps`), and its part's glass (2026-11-16): the Setra S 531 DT's
-/// "GPS" (`gpskons`; its unnamed `ustgps`, a strip 2.3 m long across the windscreen, isn't WestPlay's), and the MAN
-/// Lion's Coach's the game's portable navigator in its dashboard set (`toyglass/gps.dlc_toys.pmd`; its corners round).
-const OB_GPS_GLASS: &[(&str, Glass)] = &[
-    ("setra516hd", OB_TABLET),
-    ("t16shd", OB_TABLET),
-    (
-        "setradt531",
-        Glass { left: 0.0123, right: 0.9877, top: 0.0123, bottom: 0.9877, width_cm: 17.55, height_cm: 10.80 },
-    ),
-    (
-        "manlions",
-        Glass { left: 0.0047, right: 0.9965, top: 0.0047, bottom: 0.9964, width_cm: 13.14, height_cm: 7.32 },
-    ),
-];
-
-/// The glass of the screen at layout `index` in the truck `truck_id`, where WestPlay's image covers its part's
-/// script whole and each truck's part shows its own part of it: Oyuncuyusbis' coaches' Gps parts (`ob-gps`).
-pub fn glass(index: usize, truck_id: &str) -> Option<Glass> {
-    if screen_layouts().get(index)?.id != "ob-gps" {
-        return None;
-    }
-    let model = truck_id.strip_prefix("vehicle.").unwrap_or(truck_id);
-    OB_GPS_GLASS.iter().find(|(id, _)| *id == model).map(|(_, glass)| *glass)
-}
-
-/// WestPlay's tablet's layout: a dashboard toy any truck can have (WestPlay shows on it in every truck), its
-/// model showing the layout's texture itself.
-pub const TABLET: &str = "tablet";
-
-/// The tablet's layout's index in [`screen_layouts`] (layouts are added after it: not the last).
-pub fn tablet_layout() -> usize {
-    screen_layouts().iter().position(|layout| layout.id == TABLET).expect("screen_layouts.txt has the tablet")
-}
+mod screens;
+pub use screens::*;
 
 /// WestPlay's screens mod for the game `game_id` (the SDK's: `eut2`, `ats`), in WestPlay's own folder in Documents,
 /// which the plugin mounts into that game: each game's own, built from its files (ETS2's named as it was before
@@ -268,12 +93,6 @@ pub fn read_marks(text: &str) -> Vec<u64> {
     text.lines().filter_map(|line| u64::from_str_radix(line.trim(), 16).ok()).collect()
 }
 
-/// Index (in [`screen_layouts`]) of the layout whose screen texture has this size.
-pub fn screen_layout_for_texture(width: u32, height: u32) -> Option<usize> {
-    let index = height.checked_sub(SCREEN_HEIGHT)? as usize;
-    (width == SCREEN_WIDTH && index < screen_layouts().len()).then_some(index)
-}
-
 /// The cab's mark: a fully transparent texture the mod adds to the dashboard scripts of every truck the tablet goes
 /// in. The game draws a dashboard's script every frame the camera is in the cab, wherever the player looks, and
 /// never from outside, as it draws the GPS screens' (whose WestPlay screen tells the camera in the cab): the tablet
@@ -317,86 +136,12 @@ pub const TRUCK_SUPPORTED: u32 = 1;
 /// some), or its cab is drawn with the electrics on and no screen of WestPlay's layouts at all (a mod truck's own).
 pub const TRUCK_UNSUPPORTED: u32 = 2;
 
-/// The trucks WestPlay shows in on a layout that trucks it doesn't support share (SDK model ids, without the
-/// `vehicle.` prefix): most trucks' interiors name the stock GPS screen (`generic`, `ui/gps.sii`), and of
-/// those only the Scania S and R's and the S BEV's (the S's 7" display) are WestPlay's. The other layouts are
-/// their own trucks' scripts.
-const SHARED_LAYOUT_TRUCKS: &[(&str, &[&str])] = &[
-    ("generic", &["scania.s_2016", "scania.r_2016", "scania.s_2024e"]),
-    // The game's toy GPS (Cabin Accessories), WestPlay's only on Oyuncuyusbis' coaches' Gps parts ([`OB_GPS_GLASS`]).
-    ("ob-gps", &["setra516hd", "t16shd", "setradt531", "manlions"]),
-    // YTHQ Tablet's screen script for the Iveco S-Way is the MAN TGX 2020's too (`crates/setup`'s
-    // YTHQ patches: the trucks' `computers*.sui` name YTHQ's script for both). It's a 256 x 256 canvas the
-    // game stretches over each truck's whole screen surface, its WestPlay element the surface whole, so the
-    // page drawn on it is the TGX 2020's too (owner 2026-11-28: with the tablet fitted the TGX's screen kept
-    // the game's own, WestPlay's only on the tablet whatever the display priority said).
-    ("iveco-sway", &["iveco.sway", "man.tgx_2020"]),
-];
-
-/// The buses' screens WestPlay is on (the Coaches DLC's own, the bus mods' Gps parts): in a bus the WestPlay tablet,
-/// once it's drawn, shows WestPlay instead of them (owner 2026-11-13: players find the buses' screens small; "all
-/// buses, mod ones too").
-const BUS_LAYOUTS: &[&str] = &["ob-gps", "scania-touring", "man-lions-24", "volvo-9700-dd"];
-
-/// Whether the layout at `index` (in [`screen_layouts`]) is a bus's own screen ([`BUS_LAYOUTS`]).
-pub fn bus_layout(index: usize) -> bool {
-    screen_layouts().get(index).is_some_and(|layout| BUS_LAYOUTS.contains(&layout.id))
-}
-
-/// The trucks WestPlay shows in on the layout `id`, if it's one other trucks share ([`SHARED_LAYOUT_TRUCKS`]); none
-/// otherwise (a layout of its own trucks' scripts).
-pub fn layout_trucks(id: &str) -> &'static [&'static str] {
-    SHARED_LAYOUT_TRUCKS.iter().find(|(layout, _)| *layout == id).map_or(&[], |(_, trucks)| *trucks)
-}
-
-/// Whether the layout at `index` (in [`screen_layouts`]) is the instrument cluster's ([`CLUSTER`]).
-pub fn cluster_layout(index: usize) -> bool {
-    screen_layouts().get(index).is_some_and(|layout| layout.id == CLUSTER)
-}
-
-/// The cluster layout's index in [`screen_layouts`] (it is always laid out: the mod builds its texture too).
-pub fn cluster_layout_index() -> usize {
-    screen_layouts().iter().position(|layout| layout.id == CLUSTER).expect("screen_layouts.txt: no cluster")
-}
-
-/// Whether WestPlay shows on the layout at `index` (in [`screen_layouts`]) in the truck `truck_id` (the SDK's
-/// id, with or without its `vehicle.` prefix): every other truck keeps the game's own screen.
-pub fn screen_supported(index: usize, truck_id: &str) -> bool {
-    let Some(layout) = screen_layouts().get(index) else { return false };
-    // The cluster is the player's own display, not the truck's screen: WestPlay's in any truck whose cluster
-    // script draws it (the mod patches those scripts, and the cluster's texture is only drawn by them).
-    if layout.id == CLUSTER {
-        return true;
-    }
-    let model = truck_id.strip_prefix("vehicle.").unwrap_or(truck_id);
-    SHARED_LAYOUT_TRUCKS.iter().find(|(id, _)| *id == layout.id).is_none_or(|(_, trucks)| trucks.contains(&model))
-}
-
-fn parse_screen_layouts(text: &'static str) -> Vec<ScreenLayout> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            let mut fields = line.split_whitespace();
-            let id = fields.next().unwrap_or_default();
-            let gps_scripts: Vec<&'static str> = fields.collect();
-            // Only the tablet and the cluster are drawn by no script: any other line without one is a mistake.
-            assert!(
-                !gps_scripts.is_empty() || id == TABLET || id == CLUSTER,
-                "screen_layouts.txt: expected `id gps-script...`, got {line:?}"
-            );
-            // Read once, for the program's life.
-            ScreenLayout { id, gps_scripts: Box::leak(gps_scripts.into_boxed_slice()) }
-        })
-        .collect()
-}
-
 /// Keyed-mutex key of the shared frame texture (the same for both sides: the mutex is a plain lock).
 pub const FRAME_KEY: u64 = 0;
 
 /// Name of the shared frame texture. The generation changes whenever the app recreates the texture.
 pub fn frame_texture_name(generation: u32) -> String {
-    format!("Local\\WestPlay.Frame.v8.{generation}")
+    format!("Local\\WestPlay.Frame.v10.{generation}")
 }
 
 #[repr(C)]
@@ -420,7 +165,7 @@ pub struct PluginBlock {
     /// LUID of the GPU the game renders on; the app must create its frame texture on the same adapter.
     pub adapter_luid_low: AtomicU32,
     pub adapter_luid_high: AtomicI32,
-    /// Layout of the most recently drawn WestPlay screen: its index in [`screen_layouts`] plus one, or 0
+    /// Layout of the most recently drawn WestPlay screen: its [`screen_code`], or 0
     /// when none has been drawn yet.
     pub screen_layout: AtomicU32,
     /// Game frame (`heartbeat` value) in which a WestPlay screen was last drawn.
@@ -559,6 +304,9 @@ impl PointerBlock {
     pub const MIDDLE: u32 = 4;
 }
 
+/// The vehicle's welcome is in front of both the native and WestPlay gauges.
+pub const CLUSTER_STARTUP_MASK: u32 = 2;
+
 /// Written by the app.
 #[repr(C)]
 pub struct HostBlock {
@@ -580,12 +328,12 @@ pub struct HostBlock {
     pub interaction_toggle: AtomicU32,
     /// Each [`Keybind`]'s key ([`keybind_value`]): 0 until the app has set them, meaning none.
     pub keybinds: [AtomicU32; KEYBIND_COUNT],
-    /// 1 while WestPlay's tablet has the display's priority (the app's Truck Screen › Display priority): the
-    /// truck's own screens then keep the game's own. 0, the truck's own screen shows WestPlay first, as it
-    /// always did, and the tablet stays blank in a truck whose own screen shows it.
+    /// Active declarations, scoped to the exact SDK vehicle ID. One writer: the host.
+    pub receivers: SeqLock<receiver::Registry>,
+    /// Select the tablet or the vehicle display, including vehicles with receiver declarations.
     pub tablet_first: AtomicU32,
-    /// 1 while WestPlay draws its page on the truck's instrument cluster (the app's settings): 0 leaves the
-    /// game's own cluster as it is (the cluster texture the mod adds stays transparent).
+    /// 0 shows the game's gauges, 1 shows WestPlay. During a configured welcome,
+    /// [`CLUSTER_STARTUP_MASK`] hides both until the vehicle is ready.
     pub cluster_enabled: AtomicU32,
 }
 
@@ -1217,7 +965,7 @@ mod tests {
         assert_eq!(page_height(index("generic")), 793);
         // Oyuncuyusbis' coaches' Gps parts, a bus not known yet: the tablet's (`page_place` has each one's).
         assert_eq!(page_height(index("ob-gps")), 744);
-        assert_eq!(page_height(index("ob-gps")), OB_TABLET.place().height);
+        assert_eq!(page_height(index("ob-gps")), glass(index("ob-gps"), "setra516hd").unwrap().place().height);
         // The trucks' own screens, each its display's shape: 1280 x 784 is 1.633:1, 711 1.800 (1.801), 717 1.785
         // (1.786), 731 1.751 (1.750).
         for (layout, height) in
@@ -1351,7 +1099,7 @@ mod tests {
     fn the_buses_screens_are_known_and_only_theirs() {
         let index = |id: &str| screen_layouts().iter().position(|layout| layout.id == id).expect(id);
         // Every bus layout is one of the layouts (none mistyped).
-        for id in BUS_LAYOUTS {
+        for id in ["ob-gps", "scania-touring", "man-lions-24", "volvo-9700-dd"] {
             assert!(bus_layout(index(id)), "{id}");
         }
         for id in ["generic", "daf-2021", "scania-2025", "scania-2025-advanced", "volvo-fh", TABLET] {
@@ -1365,7 +1113,7 @@ mod tests {
         for index in 0..screen_layouts().len() {
             assert_eq!(screen_layout_for_texture(SCREEN_WIDTH, ScreenLayout::texture_height(index)), Some(index));
         }
-        let past_last = ScreenLayout::texture_height(screen_layouts().len());
+        let past_last = MAX_FIXED_TEXTURE_HEIGHT + 1;
         assert_eq!(screen_layout_for_texture(SCREEN_WIDTH, past_last), None);
         assert_eq!(screen_layout_for_texture(SCREEN_WIDTH, SCREEN_HEIGHT - 1), None);
         assert_eq!(screen_layout_for_texture(SCREEN_WIDTH + 1, SCREEN_HEIGHT), None);
@@ -1390,6 +1138,31 @@ mod tests {
         assert!(!screen_supported(layout("iveco-sway"), "vehicle.volvo.fh16_2012"));
         assert!(!screen_supported(screen_layouts().len(), "vehicle.scania.s_2016"));
 
+    }
+
+    #[test]
+    fn adaptive_receivers_do_not_add_fixed_textures() {
+        assert_eq!(ScreenLayout::texture_height(tablet_layout()), 727);
+        assert_eq!(ScreenLayout::texture_height(cluster_layout_index()), 739);
+        // Slot 20 once identified portrait phones. Never reuse their texture.
+        assert_eq!(screen_layout_for_texture(SCREEN_WIDTH, 740), None);
+        assert!(portable_layout(tablet_layout()));
+        assert!(!portable_layout(cluster_layout_index()));
+    }
+
+    #[test]
+    fn the_bundled_gps_keeps_the_tablets_page_and_priority_group() {
+        let gps = screen_layout_for_texture(SCREEN_WIDTH, 741).unwrap();
+        assert_eq!(layout_id(gps), Some("gps-compat"));
+        assert_eq!(screen_code(gps), 22);
+        assert_eq!(screen_index(22), Some(gps));
+        assert_eq!(screen_index(21), None);
+        assert!(portable_layout(gps));
+        assert!(!cluster_layout(gps));
+        for id in ["vehicle.scania.s_2016", "vehicle.mercedes.actros2014", "vehicle.example.car"] {
+            assert!(screen_supported(gps, id));
+            assert_eq!(page_place(gps, id), page_place(tablet_layout(), id));
+        }
     }
 
     #[test]
@@ -1428,7 +1201,7 @@ mod tests {
     fn each_coachs_gps_part_has_the_page_on_its_glass_in_its_shape() {
         let index = |id: &str| screen_layouts().iter().position(|layout| layout.id == id).unwrap();
         let gps = index("ob-gps");
-        let place = |left, top, width, rows, height| PagePlace { left, top, width, rows, height };
+        let place = |left, top, width, rows, height| PagePlace { left, top, width, columns: width, rows, height };
         // Oyuncuyusbis' tablet (the Setra S 516 HD/2's and the Travego's): 2.14%-97.86% each way, 20.12 x 12.21 cm.
         let tablet = place(27, 15, 1226, 690, 744);
         assert_eq!(page_place(gps, "vehicle.setra516hd"), tablet);
@@ -1437,7 +1210,8 @@ mod tests {
         assert_eq!(page_place(gps, "vehicle.setradt531"), place(15, 8, 1250, 704, 769));
         // The game's portable navigator in the MAN Lion's Coach: 0.47%-99.65% across, 0.47%-99.64% down, 13.14 x 7.32.
         assert_eq!(page_place(gps, "vehicle.manlions"), place(6, 3, 1270, 715, 707));
-        for (truck, glass) in OB_GPS_GLASS {
+        for &truck in layout_trucks("ob-gps") {
+            let glass = glass(gps, truck).unwrap();
             let placed = page_place(gps, truck);
             // The page's shape is the glass's, within a thousandth.
             let shape = f64::from(placed.width) / f64::from(placed.height);

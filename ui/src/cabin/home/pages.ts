@@ -34,7 +34,8 @@ function cellWidth(cell: Cell, textScale: number): number {
 /**
  * How many apps a page of `width` x `height` holds at `textScale` (the player's Text Size): as many columns as fit (4
  * on the full 16:9 screen, 5 in the Scania Smart Dash's area at its scale) and as many rows of names of one line as fit,
- * two at most ([`MOST_ROWS`]: CarPlay's), never fewer than one each; `rowLayout` fits the names as they are into them. Compact where the full-size
+ * two at most on fixed displays. An adaptive receiver can use all the available rows. `rowLayout` fits the actual
+ * labels into them. Compact where the full-size
  * cells don't fit two rows at the text as designed (the 7" Scania's screen, its UI scaled up: 4 x 2): by the screen
  * alone, never by the text, so a larger text never makes the icons smaller.
  */
@@ -43,14 +44,22 @@ export function pageSize(
   height: number,
   textScale = 1,
   iconScale = 1,
+  receiverApps?: number,
 ): { columns: number; rows: number; compact: boolean } {
-  const compact = rowsOf(CELL, height, 1) < 2
+  // On a tall receiver, use the existing compact grid if the regular one
+  // cannot fit the collection. Keep the choice independent of size preferences.
+  const regularRows = rowsOf(CELL, height, 1)
+  const compact =
+    regularRows < MOST_ROWS ||
+    (receiverApps !== undefined && width < height && Math.floor(width / CELL.width) * regularRows < receiverApps)
   const cell = homeCell(compact, iconScale)
-  return {
-    columns: Math.max(1, Math.floor(width / cellWidth(cell, textScale))),
-    rows: Math.max(1, Math.min(MOST_ROWS, rowsOf(cell, height, textScale))),
-    compact,
+  const columns = Math.max(1, Math.floor(width / cellWidth(cell, textScale)))
+  if (receiverApps !== undefined) {
+    // Let rowLayout fit the measured labels and gaps, up to one complete page.
+    const apps = Math.max(1, receiverApps)
+    return { columns: Math.min(columns, apps), rows: Math.ceil(apps / columns), compact }
   }
+  return { columns, rows: Math.max(1, Math.min(MOST_ROWS, rowsOf(cell, height, textScale))), compact }
 }
 
 function rowsOf(cell: Cell, height: number, textScale: number): number {

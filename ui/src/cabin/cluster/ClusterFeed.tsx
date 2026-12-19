@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { guidanceOf, type Maneuver } from '../maps/guidance'
 import { currentMapBase } from '../maps/mapData'
 import { routeSpans } from '../maps/route'
@@ -120,24 +120,10 @@ export function ClusterFeed() {
   const route = useLive((state) => state.route)
   const routeNext = useLive((state) => state.routeNext)
   const track = useNowPlayingTrack()
-  const keybind = useLive((state) => state.keybind)
-  // The cluster's own key's (I) presses, as the plugin counts them, going out in the payload: the cluster's page
-  // keeps what its middle shows itself, flipping on a count it hadn't seen (owner 2026-11-29). A count of its own
-  // stands in for a host that doesn't send one: the presses seen here, added up.
-  const toggles = useRef(0)
-  const latest = useRef({ telemetry, truck, track, route, routeNext, toggles: 0 })
-  latest.current = { telemetry, truck, track, route, routeNext, toggles: toggles.current }
-  const toldToggle = useRef(-1)
-
-  // The cluster's own key (I), pressed in the game with the cluster shown (the plugin counts it): the cluster's page
-  // flips its middle. The plugin's count is written on, not a flip of our own: a page that reloads (a truck changed)
-  // still says the same figure, and the cluster's page keeps the middle it had.
-  useEffect(() => {
-    if (!keybind || keybind.action !== 'clusterToggle') return
-    if (keybind.count === toldToggle.current) return
-    toldToggle.current = keybind.count
-    toggles.current = keybind.count
-  }, [keybind])
+  const latest = useRef({ telemetry, truck, track, route, routeNext })
+  useLayoutEffect(() => {
+    latest.current = { telemetry, truck, track, route, routeNext }
+  }, [telemetry, truck, track, route, routeNext])
 
   useEffect(() => {
     let written = ''
@@ -172,7 +158,7 @@ export function ClusterFeed() {
       }
     }
     const write = () => {
-      const { telemetry, truck, track, toggles, route, routeNext } = latest.current
+      const { telemetry, truck, track, route, routeNext } = latest.current
       // No game (its telemetry stops coming): nothing written, and the page drops what it had after a few
       // seconds — the game's own cluster shows as it is.
       if (!telemetry) return
@@ -221,7 +207,7 @@ export function ClusterFeed() {
         nav: true,
         // The cluster's own key's (I) presses so far (the plugin's count): the cluster's page flips its middle on
         // one it hadn't seen, and keeps it (`ui/src/cluster/main.tsx`).
-        toggles,
+        toggles: useLive.getState().clusterToggles,
         pos: [telemetry.x, telemetry.z],
         heading: telemetry.heading,
         // The turn ahead, the cabin's own card's (`guidanceOf`: the game's own junctions and distance left): the

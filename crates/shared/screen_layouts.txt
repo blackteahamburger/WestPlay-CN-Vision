@@ -1,10 +1,6 @@
-# In-cabin screen layouts: the game's GPS UI scripts the WestPlay mod patches (a truck interior names one
-# as its `gps_path`). Read by crates/shared (the plugin tells the app which one the game is drawing, and
-# crates/setup's mod builder patches each).
-#
-# Each layout gets its own screen texture, SCREEN_WIDTH x (SCREEN_HEIGHT + its index in this list), so the
-# plugin can tell them apart by size alone. Keep "generic" first: it is the most common and so gets the exact
-# frame size.
+# Frozen compatibility fixture for the original texture slots and script names.
+# Production builds use screens/stock.json and screens/addons.json.
+# Each original row represents one slot, starting at zero.
 #
 # id              GPS script(s): a layout's scripts draw the same screen (one for km/h, one for mph), so they
 #                 share its texture

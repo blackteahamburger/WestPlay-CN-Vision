@@ -23,6 +23,23 @@ afterEach(() => {
 })
 
 describe('connectHost', () => {
+  it('keeps the instrument cluster count through other shortcuts, duplicates and a game restart', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useLive } = await import('./store')
+    const disconnect = connectHost()
+    const toggle = { type: 'keybind', action: 'clusterToggle' } as const
+    webview.send({ ...toggle, count: 3 })
+    webview.send({ type: 'keybind', action: 'brightnessUp' })
+    webview.send({ ...toggle, count: 3 })
+    expect(useLive.getState().clusterToggles).toBe(3)
+    expect(useLive.getState().keybind).toEqual({ action: 'brightnessUp', count: 1 })
+    webview.send({ ...toggle, count: 0 })
+    webview.send(toggle)
+    expect(useLive.getState().clusterToggles).toBe(1)
+    disconnect()
+  })
+
   it('tells the host whether WestPlay is open, and opens or closes it when the host asks', async () => {
     const webview = fakeWebView()
     vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
@@ -71,20 +88,143 @@ describe('connectHost', () => {
     disconnect()
   })
 
-  it("never hands WestPlay's tablet to the truck: it's no truck's screen", async () => {
+  it('keeps a navigation handover on its own display when tablet priority changes', async () => {
     const webview = fakeWebView()
     vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
     const { connectHost, useCabin } = await import('./store')
     const disconnect = connectHost(() => 0)
-    webview.send({ type: 'screen', layout: 'tablet' })
-    // The companion's key, or anything else asking: still open.
+    const handedOver = () => useCabin.getState().truckScreen
+    webview.send({ type: 'screen', layout: 'daf-2021' })
     webview.send({ type: 'westplay', open: false })
+    expect(handedOver()).toBe(true)
+    webview.send({ type: 'screen', layout: 'tablet' })
+    expect(handedOver()).toBe(false)
+    expect(webview.posted.at(-1)).toEqual({ type: 'westplay', open: true })
+    webview.send({ type: 'westplay', open: false })
+    expect(handedOver()).toBe(false)
+
+    // Bundled phones share the tablet controls, including on repeated reports.
+    webview.send({ type: 'screen', layout: 'adaptive', tablet: true })
     useCabin.getState().setTruckScreen(true)
-    expect(useCabin.getState().truckScreen).toBe(false)
-    // On a truck's own screen it goes as before.
+    webview.send({ type: 'screen', layout: 'adaptive', tablet: true })
+    expect(handedOver()).toBe(false)
+    webview.send({ type: 'screen', layout: 'daf-2021' })
+    expect(handedOver()).toBe(false)
+    useCabin.getState().setTruckScreen(true)
+    expect(handedOver()).toBe(true)
+    webview.send({ type: 'screen', layout: 'adaptive', tablet: true })
+    expect(handedOver()).toBe(false)
+    disconnect()
+  })
+
+  it('shows a newly selected standalone receiver after handing a dashboard back to the game', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useCabin, useLive } = await import('./store')
+    const disconnect = connectHost(() => 0)
     webview.send({ type: 'screen', layout: 'daf-2021' })
     webview.send({ type: 'westplay', open: false })
     expect(useCabin.getState().truckScreen).toBe(true)
+    webview.send({ type: 'screen', layout: 'adaptive' })
+    expect(useLive.getState().screenLayout).toBe('adaptive')
+    expect(useCabin.getState().truckScreen).toBe(false)
+    useCabin.getState().setTruckScreen(true)
+    expect(useCabin.getState().truckScreen).toBe(false)
+    disconnect()
+  })
+
+  it('starts the stock splash at ignition even before the first screen report', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useCabin } = await import('./store')
+    let now = 0
+    const disconnect = connectHost(() => now)
+    const power = (electricEnabled: boolean) =>
+      webview.send({ type: 'telemetry', data: { electricEnabled } as Telemetry })
+    const state = () => useCabin.getState().power
+    webview.send({ type: 'truck', data: { id: 'vehicle.test.car', brand: 'Test', brandId: 'test', name: 'Car' } })
+    power(false)
+    power(true)
+    expect(state()).toMatchObject({ phase: 'splash', since: 0 })
+    now = 350
+    webview.send({ type: 'screen', layout: 'generic' })
+    expect(state()).toMatchObject({ phase: 'splash', since: 0 })
+    // Stock screens decide at ignition, even when a layout changes during the splash.
+    webview.send({ type: 'screen', layout: 'tablet' })
+    expect(state()).toMatchObject({ phase: 'splash', since: 0 })
+    power(false)
+    power(true)
+    expect(state()).toMatchObject({ phase: 'connecting', since: 350 })
+    disconnect()
+  })
+
+  it.each(['adaptive', 'tablet', 'generic'] as const)('waits for the declared vehicle layout (%s)', async (layout) => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useCabin } = await import('./store')
+    let now = 0
+    const disconnect = connectHost(() => now)
+    const power = (electricEnabled: boolean) =>
+      webview.send({ type: 'telemetry', data: { electricEnabled } as Telemetry })
+    const state = () => useCabin.getState().power
+    const receivers = { 'test.car': { navigation: true, splash: 'skip' } } as const
+    webview.send({ type: 'gpsReceivers', receivers })
+    webview.send({ type: 'truck', data: { id: 'vehicle.test.car', brand: 'Test', brandId: 'test', name: 'Car' } })
+    power(false)
+    power(true)
+    expect(state().phase).toBe('off')
+    now = 250
+    webview.send({ type: 'screen', layout })
+    const expected = { phase: layout === 'generic' ? 'splash' : 'connecting', since: now }
+    expect(state()).toMatchObject(expected)
+    now = 320
+    webview.send({ type: 'gpsReceivers', receivers })
+    webview.send({ type: 'screen', layout })
+    power(true)
+    expect(state()).toMatchObject(expected)
+    webview.send({ type: 'westplay', open: false })
+    expect(useCabin.getState().truckScreen).toBe(layout !== 'tablet')
+    webview.send({ type: 'gpsReceivers', receivers: {} })
+    expect(useCabin.getState().truckScreen).toBe(layout === 'generic')
+    disconnect()
+  })
+
+  it('uses the first real ignition for custom artwork and never restarts a live screen', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useCabin } = await import('./store')
+    const { SPLASH_MS, CONNECTING_MS } = await import('./power')
+    let now = 0
+    const disconnect = connectHost(() => now)
+    const power = (electricEnabled: boolean, engineEnabled = false, engineRpm = 0) =>
+      webview.send({ type: 'telemetry', data: { electricEnabled, engineEnabled, engineRpm } as Telemetry })
+    const state = () => useCabin.getState().power
+    const receivers = { 'test.car': { navigation: false, splash: 'custom', logo: 'YWJj' } } as const
+    webview.send({ type: 'gpsReceivers', receivers })
+    webview.send({ type: 'screen', layout: 'adaptive' })
+    power(true)
+    expect(state().observed).toBe(false)
+    webview.send({ type: 'truck', data: { id: 'vehicle.test.car', brand: 'Test', brandId: 'test', name: 'Car' } })
+    expect(state().phase).toBe('connecting')
+    power(false)
+    power(true)
+    expect(state()).toMatchObject({ phase: 'splash', since: 0 })
+    now = SPLASH_MS / 2
+    power(true, false, 250)
+    power(true, true, 850)
+    expect(state()).toMatchObject({ phase: 'splash', since: 0 })
+    now = SPLASH_MS
+    useCabin.getState().powerEvent({ type: 'tick', at: now })
+    expect(state().phase).toBe('connecting')
+    now += CONNECTING_MS
+    useCabin.getState().powerEvent({ type: 'tick', at: now })
+    webview.send({ type: 'screen', layout: 'adaptive' })
+    webview.send({ type: 'gpsReceivers', receivers })
+    power(true)
+    power(true, true, 850)
+    expect(state().phase).toBe('on')
+    webview.send({ type: 'westplay', open: false })
+    expect(useCabin.getState().truckScreen).toBe(false)
     disconnect()
   })
 
@@ -187,6 +327,56 @@ describe('connectHost', () => {
     expect(useCabin.getState().spatial).toBe(false)
     expect(useCabin.getState().equalizer).toEqual({ bass: 4, mid: 0, treble: 0 })
     expect(webview.posted.at(-1)).toEqual({ type: 'equalizer', custom: true, bass: 4, mid: 0, treble: 0 })
+    disconnect()
+  })
+
+  it('keeps handover and layout changes temporary but isolates vehicles and power cycles', async () => {
+    const webview = fakeWebView()
+    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
+    const { connectHost, useCabin } = await import('./store')
+    const { INITIAL_NAVIGATION } = await import('./navigation')
+    const { useSettings } = await import('../apps/settings/settings')
+    const disconnect = connectHost(() => 0)
+    const truck = (id: string, vehicleChanged?: boolean) => webview.send({
+      type: 'truck', vehicleChanged, data: { id, brandId: id ? 'company' : '', brand: '', name: '' },
+    })
+    const power = (electricEnabled: boolean) => webview.send({ type: 'telemetry', data: { electricEnabled } as Telemetry })
+    const open = () => {
+      useCabin.getState().navigate({ type: 'openApp', app: 'settings' })
+      useSettings.getState().open('appearance')
+    }
+    const fresh = () => {
+      expect(useCabin.getState().navigation).toEqual(INITIAL_NAVIGATION)
+      expect(useSettings.getState().page).toBe('list')
+      expect(useCabin.getState().truckScreen).toBe(false)
+    }
+    truck('vehicle.example.one')
+    webview.send({ type: 'screen', layout: 'generic' })
+    power(true)
+    open()
+    webview.send({ type: 'westplay', open: false })
+    expect(useCabin.getState().truckScreen).toBe(true)
+    webview.send({ type: 'westplay', open: true })
+    truck('')
+    truck('example.one')
+    webview.send({ type: 'screen', layout: 'adaptive' })
+    expect(useCabin.getState().navigation.route).toEqual({ kind: 'app', app: 'settings' })
+    expect(useSettings.getState().page).toBe('appearance')
+    const phase = useCabin.getState().power
+    truck('')
+    truck('example.two')
+    fresh()
+    expect(useCabin.getState().power).toBe(phase)
+    open()
+    truck('example.two', true)
+    fresh()
+    open()
+    power(false)
+    power(true)
+    fresh()
+    open()
+    webview.send({ type: 'game', running: false })
+    fresh()
     disconnect()
   })
 

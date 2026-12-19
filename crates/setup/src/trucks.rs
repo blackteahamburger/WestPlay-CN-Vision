@@ -81,7 +81,7 @@ pub const TRUCKS: &[Truck] = &[
         source: Source::Game("renault.t"),
         layout: Some("renault-t-2024"),
     },
-    // The MAN TGX 2020's screen is the Iveco S-Way's script (`westplay_shared::SHARED_LAYOUT_TRUCKS`).
+    // The MAN TGX 2020's screen is the Iveco S-Way's script (`crates/shared/screens/stock.json`).
     Truck {
         id: "man-tgx-2020",
         name: "MAN TGX (2020)",
@@ -151,12 +151,6 @@ pub const TRUCKS: &[Truck] = &[
         name: "Any truck – with the WestPlay tablet",
         source: Source::Any,
         layout: Some("tablet"),
-    },
-    Truck {
-        id: "volvo-9700-dd",
-        name: "Volvo 9700 DD",
-        source: Source::Bus("volvo.9700_23"),
-        layout: Some("volvo-9700-dd"),
     },
 ];
 
@@ -276,7 +270,11 @@ mod tests {
     use westplay_mapdata::files::Mount;
 
     fn game_with(trucks: &[&str]) -> (GameFiles, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!("westplay-trucks-{}-{}", std::process::id(), trucks.len()));
+        // ETS2 and ATS fixtures may contain the same number of vehicles and run in parallel.
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("westplay-trucks-{}-{serial}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for id in trucks {
             let dir = root.join("def/vehicle/truck").join(id);
@@ -301,6 +299,19 @@ mod tests {
             })
             .collect();
         profile
+    }
+
+    #[test]
+    fn displayed_vehicles_have_unique_ids_and_known_layouts() {
+        for kind in [Kind::Ets2, Kind::Ats] {
+            let mut ids = std::collections::BTreeSet::new();
+            for truck in trucks(kind) {
+                assert!(ids.insert(truck.id), "duplicate catalog entry {}", truck.id);
+                if let Some(layout) = truck.layout {
+                    assert!(westplay_shared::screen_layouts().iter().any(|s| s.id == layout), "{layout}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -91,6 +91,31 @@ function devMap(): Plugin {
   }
 }
 
+// The native setup and host consume scripts, model allowlists and glass geometry.
+// Ship only the profile overrides the cabin reads from the shared screen files.
+function screenProfiles(): Plugin {
+  return {
+    name: 'westplay-screen-profiles',
+    apply: 'build',
+    enforce: 'pre',
+    transform(source, id) {
+      if (!/\/crates\/shared\/screens\/(stock|addons)\.json$/.test(id)) return
+      type Screen = { scripts?: string[]; models?: Record<string, { profile?: object; glass?: object }> }
+      const layouts: Record<string, Screen> = JSON.parse(source)
+      for (const layout of Object.values(layouts)) {
+        delete layout.scripts
+        if (!layout.models) continue
+        for (const [id, model] of Object.entries(layout.models)) {
+          if (model.profile) delete model.glass
+          else delete layout.models[id]
+        }
+        if (!Object.keys(layout.models).length) delete layout.models
+      }
+      return JSON.stringify(layouts)
+    },
+  }
+}
+
 // Two pages: the companion window (index.html, shown by Tauri) and the in-cabin screen
 // (cabin.html, rendered offscreen by the WestPlay host and streamed onto the truck's GPS screen).
 /** WestPlay's version: the workspace's (Cargo.toml), for the page outside the app (the preview). */
@@ -98,7 +123,7 @@ const VERSION = /^version = "([^"]+)"/m.exec(readFileSync(resolve(import.meta.di
 
 export default defineConfig({
   define: { __WESTPLAY_VERSION__: JSON.stringify(VERSION ?? '') },
-  plugins: [react(), noPlaceholders(), devMap()],
+  plugins: [react(), noPlaceholders(), devMap(), screenProfiles()],
   clearScreen: false,
   test: {
     include: ['src/**/*.test.ts'],

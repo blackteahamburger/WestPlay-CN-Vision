@@ -29,12 +29,6 @@ function insetLeft(): number {
   return parseFloat(style.getPropertyValue('--oem-left')) || 0
 }
 
-/** The layouts the mod draws WestPlay's own script on, where the game's mirror lies under the page. The tablet is a
- * model showing the texture itself, with no script to hold a mirror: the page stays whole there. */
-function hasMirror(layout: string | null): boolean {
-  return layout !== 'tablet'
-}
-
 /** The game's mirror the dashboard shows now, following the game's left and right blinkers (`mirror.ts`). */
 function useMirrorSide(): MirrorSide | null {
   const left = useLive((state) => state.telemetry?.leftBlinker ?? false)
@@ -73,9 +67,10 @@ function useMirrorSide(): MirrorSide | null {
 export function MirrorWidget() {
   const anyWidget = useAnyWidget()
   const mirrorOn = useCabin((state) => state.mirrorOn)
-  const layout = useLive((state) => state.screenLayout)
+  // The portable group has no vehicle mirror underneath the page.
+  const tablet = useLive((state) => state.tabletController || state.screenLayout === 'tablet')
   const side = useMirrorSide()
-  const shown = anyWidget && mirrorOn && hasMirror(layout) && isInHost() ? side : null
+  const shown = anyWidget && mirrorOn && !tablet && isInHost() ? side : null
   // The slot in the page's own pixels, less the strip inset: the frame's box and the hole's, one set of numbers.
   const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
 

@@ -5,6 +5,7 @@ import { useAppIcon, useClockStyle, useScreenProfile } from '../state/hooks'
 import { type AppId, APPS } from '../state/apps'
 import { LAUNCH_STYLE, useCarriesLaunch } from '../state/launch'
 import { homeButtonTarget, sidebarApps } from '../state/navigation'
+import { canHandOver } from '../state/screen'
 import { go, useCabin, useLive } from '../state/store'
 import { useText } from '../state/text'
 import { cabClock } from '../../shared/host'
@@ -33,7 +34,7 @@ export function Sidebar() {
   const slots: (AppId | (typeof pluginApps)[number])[] = [...builtin]
   for (const app of pluginApps) slots.splice(Math.min(app.sidebar!, slots.length), 0, app)
   const clock = useClockStyle(false)
-  const tablet = useLive((state) => state.screenLayout === 'tablet')
+  const handover = useLive(canHandOver)
   const sidebar = useRef<HTMLElement>(null)
 
   useLayoutEffect(() => {
@@ -83,8 +84,7 @@ export function Sidebar() {
         )}
       </nav>
       <div className="sidebar-actions">
-        {/* Not on WestPlay's tablet: it's no truck's screen, nothing to hand back to (owner 2026-11-11). */}
-        {!tablet && (
+        {handover && (
           <button
             type="button"
             className="sidebar-button truck-button"

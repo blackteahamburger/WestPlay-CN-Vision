@@ -10,6 +10,7 @@ import { textScale } from '../state/textSize'
 import { iconScale } from '../state/iconSize'
 import { DRAG_FROM, releaseSpeed } from '../shell/dragScroll'
 import { EDGE_GIVE, homeCell, LABEL_LINES, pagesOf, pageSize, rowLayout, settlePage } from './pages'
+import { useReceiverSize } from '../shell/receiver'
 import './home.css'
 
 /**
@@ -25,6 +26,7 @@ export function Home() {
   const pluginApps = usePlugins((state) => state.apps)
   // The timetable stands in passenger mode: a coach's screen (the game's bus layouts), or a passenger job running
   // even before the screen settles on one. Left open with no job, it says there is no timetable (apps/timetable).
+  const receiver = useReceiverSize()
   const coach = useLive((state) => state.coach)
   const bus = useLive((state) => isBusLayout(state.screenLayout))
   const appIds: string[] = RELEASED_APP_IDS.filter((id) => id !== 'timetable' || coach !== null || bus)
@@ -55,7 +57,8 @@ export function Home() {
     if (!element) return
     const measure = () => {
       const { clientWidth: width, clientHeight: height } = element
-      const next = { ...pageSize(width, height, scale, icons), width, height }
+      const grid = pageSize(width, height, scale, icons, receiver ? appIds.length : undefined)
+      const next = { ...grid, width, height }
       setSize((current) =>
         current.columns === next.columns &&
         current.rows === next.rows &&
@@ -70,7 +73,7 @@ export function Home() {
     const resized = new ResizeObserver(measure)
     resized.observe(element)
     return () => resized.disconnect()
-  }, [scale, icons])
+  }, [scale, icons, receiver, appIds.length])
 
   // The names' lines, at the columns' width: again as the columns, the text or its size change, and once the web
   // font is in (a fallback font's names wrap elsewhere).

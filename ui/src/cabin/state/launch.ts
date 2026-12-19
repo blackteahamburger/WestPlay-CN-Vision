@@ -91,6 +91,16 @@ const ICON_RADIUS: Record<LaunchOrigin, string> = { home: '31px', sidebar: '17px
 
 let running: ViewTransition | null = null
 
+// A display change can resize the viewport between the old and new snapshots.
+// The update still completes, but the browser skips the animation and rejects ready.
+function trackTransition(transition: ViewTransition): void {
+  running = transition
+  void transition.ready.catch((error: unknown) => {
+    if (error instanceof DOMException && (error.name === 'InvalidStateError' || error.name === 'AbortError')) return
+    throw error
+  })
+}
+
 /**
  * Calls `next` once no screen change is animating any more: a running one is finished at once (it jumps to
  * its end), and `next` runs after its navigation has been applied, so it sees the current screen. Several
@@ -138,7 +148,7 @@ export function animateNavigation(launch: Launch | null, update: () => void): vo
       update()
     }),
   )
-  running = transition
+  trackTransition(transition)
   transition.finished.finally(() => {
     if (running !== transition) return
     running = null
@@ -181,7 +191,7 @@ export function animateAppearance(update: () => void): void {
 
   root.dataset.transition = 'appearance'
   const transition = document.startViewTransition(() => flushSync(update))
-  running = transition
+  trackTransition(transition)
   transition.finished.finally(() => {
     if (running !== transition) return
     running = null

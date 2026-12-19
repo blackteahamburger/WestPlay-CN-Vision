@@ -860,8 +860,8 @@ unsafe fn on_present(swapchain: *mut c_void) {
         let screens = screens_at.elapsed();
         // The interaction key's toggle, then the keybinds (which may need it).
         let keys_at = Instant::now();
-        crate::input::on_frame();
-        crate::keybinds::on_frame();
+        let interacting = crate::input::on_frame();
+        crate::keybinds::on_frame(interacting);
         let keys = keys_at.elapsed();
         if let Some(bridge) = bridge::get() {
             bridge.plugin.heartbeat.store(frame, Ordering::Release);

@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest'
 import { CELL, cellHeight, homeCell, pagesOf, pageSize, rowLayout, settlePage } from './pages'
 
 describe('pageSize', () => {
+  it('fits adaptive pages with the native cells, measured labels and chosen sizes', () => {
+    const apps = 15
+    for (const [width, height] of [[476, 1224], [1100, 1212], [1100, 410], [7494, 410], [476, 9544]]) {
+      const initial = pageSize(width, height, 1, 1, apps)
+      for (const scale of [0.8, 1.24, 2]) {
+        for (const icons of [0.65, 1, 1.55]) {
+          const { compact, columns, rows } = pageSize(width, height, scale, icons, apps)
+          expect(compact).toBe(initial.compact)
+          expect(columns).toBeLessThanOrEqual(apps)
+          const cell = homeCell(compact, icons)
+          expect(columns * cell.icon).toBeLessThanOrEqual(width)
+          const layout = rowLayout(cell, scale, height, columns, rows, Array(apps).fill(2))
+          const occupied = layout.heights.reduce((sum, h) => sum + h, 0) + (layout.rows - 1) * layout.gap
+          expect(occupied).toBeLessThanOrEqual(height)
+        }
+      }
+    }
+  })
+
   it('fits the actual icon and up to two lines of text while retaining the screen’s normal or compact grid', () => {
     for (const [width, height] of [[895, 549], [1350, 780], [551, 402]]) {
       const small = pageSize(width, height, 1.24, 0.65)

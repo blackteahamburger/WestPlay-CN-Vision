@@ -1,10 +1,12 @@
-import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isInHost, postToHost } from '../../shared/host'
+import './adaptive.css'
+import { useReceiverSize } from './receiver'
 import { cursorArea } from './cursorArea'
 import { useLook, useLookChanges, useOemStrip, useScreenProfile } from '../state/hooks'
 import { usePreparedIcons } from '../state/looks'
 import { frameInsets, NO_INSETS, OEM_STRIPS } from '../state/oem'
-import { RETURN_BUTTON_SIZE, SIDEBAR_BUTTONS, returnButtonCentre } from '../state/screen'
+import { SIDEBAR_BUTTONS, returnButtonCentre, returnButtonSize } from '../state/screen'
 import { textScale } from '../state/textSize'
 import { iconScale } from '../state/iconSize'
 import { Player } from '../apps/youtube/Player'
@@ -24,6 +26,10 @@ import './transitions.css'
 import './iconSize.css'
 import './reduceTransparency.css'
 import { Wallpaper } from './Wallpaper'
+
+function viewport() {
+  return { width: window.innerWidth, height: window.innerHeight }
+}
 
 interface ShellProps {
   /** The current screen, placed in the CarPlay area. */
@@ -46,7 +52,8 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
   const profile = useScreenProfile()
   const stripId = useOemStrip()
   const strip = stripId && OEM_STRIPS[stripId]
-  const layout = useLive((state) => state.screenLayout)
+  const layout = useLive((state) => (state.screenLayout === 'adaptive' ? null : state.screenLayout))
+  const receiver = useReceiverSize()
   const insets = strip ? frameInsets(strip.insets, layout) : NO_INSETS
 
   const style = {
@@ -98,7 +105,15 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
   // Handed to the truck (the sidebar's truck button, or the W shortcut): CarPlay shrinks into WestPlay's
   // button and the truck's own screen shows; the button grows it back.
   const truckScreen = useCabin((state) => state.truckScreen)
-  const button = returnButtonCentre(profile, insets.left, layout)
+  const [{ width, height }, setViewport] = useState(viewport)
+  useLayoutEffect(() => {
+    const resized = () => setViewport(viewport())
+    window.addEventListener('resize', resized)
+    resized()
+    return () => window.removeEventListener('resize', resized)
+  }, [])
+  const size = returnButtonSize(width - insets.left, height - insets.bottom)
+  const button = returnButtonCentre(profile, insets.left, layout, size, width, height)
   // A video full screen: the rest of the CarPlay area steps aside for it (apps/youtube/youtube.css). A video
   // in small (YouTube's Now playing): the CarPlay area is cut open where it shows.
   const watching = useYouTube((state) => state.open)
@@ -163,7 +178,11 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
   }, [truckScreen, profile.scale, insets.left, insets.bottom])
 
   return (
-    <main className={`shell appearance-${appearance}`} style={style}>
+    <main
+      data-receiver={receiver}
+      className={`shell appearance-${appearance}`}
+      style={style}
+    >
       {strip && !isInHost() && <GameStripPreview name={strip.name} />}
       <div
         ref={carplay}
@@ -212,7 +231,7 @@ export function Shell({ children, overlay, entering = false }: ShellProps) {
       <button
         type="button"
         className={truckScreen ? 'return-button shown' : 'return-button'}
-        style={{ left: button.x - RETURN_BUTTON_SIZE / 2, top: button.y - RETURN_BUTTON_SIZE / 2 }}
+        style={{ left: button.x - size / 2, top: button.y - size / 2, width: size, height: size }}
         aria-label="WestPlay"
         aria-hidden={!truckScreen}
         tabIndex={truckScreen ? 0 : -1}

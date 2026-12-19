@@ -69,6 +69,7 @@ providePluginPlayers(PLAYERS)
 /** The in-cabin screen: the shell around the screen for the current route, after the boot sequence. */
 export function CabinApp() {
   const route = useCabin((state) => state.navigation.route)
+  const session = useCabin((state) => state.screenSession)
   const pluginActive = usePlugins(state => state.active)
   const phase = useCabin((state) => state.power.phase)
   // The false mode (Settings › Display & Performance): a class on <html>, so the stylesheet
@@ -141,7 +142,7 @@ export function CabinApp() {
       {/* reverse/ReverseCamera.tsx): the game's own picture there instead of the cabin. */}
       {powered && <ReverseCamera />}
       {/* The screen mounts when the power is on, and fades in after the boot. */}
-      {powered && (pluginActive ? <PluginScreen /> : <Screens route={route} />)}
+      {powered && (pluginActive ? <PluginScreen /> : <Screens key={session} route={route} />)}
       {/* What the truck's instrument cluster draws, written for its page (Settings › Instrument Cluster). */}
       <ClusterFeed />
     </Shell>

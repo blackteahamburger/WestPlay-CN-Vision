@@ -352,11 +352,11 @@ fn build_mod(game: &Game) -> Result<(Vec<u8>, game_mod::Built, Vec<u64>), String
     log!("setup: the mod: the installed mods' trucks for the tablet");
     let (mod_trucks, apart) = tablet::mod_trucks_and_marks(&mods);
     log!("setup: the mod: the trucks' dashboard scripts ({} of the mods' trucks' slots)", mod_trucks.len());
-    let marks = cab_mark::for_tablet(&files, &mods, &mod_trucks, &profiles_mods(game));
+    let (spots, marks) = tablet_plan(game, &files, &mods, &mod_trucks, &apart);
     log!("setup: the mod: made");
     let workshop = game.workshop();
-    let (bytes, built) =
-        game_mod::build(&files, &mod_trucks, &marks, game.kind, workshop.as_deref()).map_err(|e| e.to_string())?;
+    let (bytes, built) = game_mod::build_with_tablet_mounts(&files, &spots, &marks, game.kind, workshop.as_deref())
+        .map_err(|e| e.to_string())?;
     if !built.ythq.is_empty() {
         log!("setup: the mod: YTHQ Tablet's own screens patched: {}", built.ythq.join(", "));
     }
@@ -381,12 +381,29 @@ fn build_mod(game: &Game) -> Result<(Vec<u8>, game_mod::Built, Vec<u64>), String
     Ok((bytes, built, apart))
 }
 
-/// Each of the game's profiles' active mods' files, as it lists them: which dashboard scripts the profiles load
-/// (`cab_mark`).
-fn profiles_mods(game: &Game) -> Vec<Vec<PathBuf>> {
-    let Some(documents) = places::game_documents(game.kind) else { return Vec::new() };
-    let user = places::steam_user();
-    profiles::active_mod_files(game.kind, &documents, user.as_deref(), Some(game))
+/// Keep the original dashboard marks across profiles. Only the active profile's
+/// explicit accessory declarations can alter the tablet's automatic placement.
+fn tablet_plan(
+    game: &Game,
+    files: &GameFiles,
+    mods: &[PathBuf],
+    mod_trucks: &[tablet::Spot],
+    apart: &[u64],
+) -> (Vec<tablet::Spot>, cab_mark::Marks) {
+    let documents = places::game_documents(game.kind);
+    let selected = documents.as_deref().and_then(profiles::selected);
+    let profiles = documents
+        .as_deref()
+        .map(|dir| profiles::find(game.kind, dir, places::steam_user().as_deref(), Some(game)))
+        .unwrap_or_default();
+    let active = profiles::selected_index(&profiles, selected.as_deref());
+    let all: Vec<Vec<_>> =
+        profiles.into_iter().map(|profile| profile.mods.into_iter().filter_map(|m| m.files).collect()).collect();
+    let rules = active.map(|i| profiles::tablet_mounts(&all[i], apart)).unwrap_or_default();
+    let spots = tablet::mounts(files, mod_trucks, &rules);
+    let mut marked = mod_trucks.to_vec();
+    marked.extend(rules.into_iter().filter_map(|(spot, enabled)| enabled.then_some(spot)));
+    (spots, cab_mark::for_tablet(files, mods, &marked, &all))
 }
 
 /// The installed mods' files (active in a profile or not), for the tablet's trucks and the mod vehicles' screens.
@@ -401,9 +418,15 @@ const MODS_LOOK: Duration = Duration::from_secs(30);
 
 /// What WestPlay's mod was last worked out from: the game (its folder, version and DLCs), each installed mod's
 /// files (their path, size and when they last changed), and each profile's `profile.sii` (when it last changed: its
-/// active mods, which decide the copy of a dashboard script the cab's mark goes in).
-type ModsStamp =
-    (PathBuf, Option<String>, usize, Vec<(PathBuf, u64, Option<SystemTime>)>, Vec<(PathBuf, Option<SystemTime>)>);
+/// active mods), and the game log (the selected profile).
+type ModsStamp = (
+    PathBuf,
+    Option<String>,
+    usize,
+    Vec<(PathBuf, u64, Option<SystemTime>)>,
+    Vec<(PathBuf, Option<SystemTime>)>,
+    Option<SystemTime>,
+);
 
 /// Keeps WestPlay's mod as the installed mods want it: the tablet in every truck with its slots, the game's and its
 /// installed mods' (owner 2026-10-24: "any truck, of any mod"), the game's own screens as the game has them (a DLC
@@ -446,10 +469,14 @@ fn look_at_game_mods(game: &Game, looked: &mut HashMap<PathBuf, ModsStamp>) {
     let mods = installed_mod_files(game);
     let mut stamps: Vec<_> = mods
         .iter()
+        // Editing a file inside an unpacked mod need not touch the folder's timestamp.
+        .flat_map(|files| {
+            std::iter::once(files.clone()).chain(files.is_dir().then(|| files.join(profiles::TABLET_MOUNTS)))
+        })
         .map(|files| {
-            let metadata = std::fs::metadata(files).ok();
+            let metadata = std::fs::metadata(&files).ok();
             let size = metadata.as_ref().map_or(0, |metadata| metadata.len());
-            (files.clone(), size, metadata.and_then(|metadata| metadata.modified().ok()))
+            (files, size, metadata.and_then(|metadata| metadata.modified().ok()))
         })
         .collect();
     stamps.sort();
@@ -465,7 +492,10 @@ fn look_at_game_mods(game: &Game, looked: &mut HashMap<PathBuf, ModsStamp>) {
             (file, written)
         })
         .collect();
-    let stamp = (game.dir.clone(), game.version.map(|version| version.to_string()), game.dlcs.len(), stamps, profiles);
+    // A profile switch can change the tablet rules even when no mod was updated.
+    let log_time = places::game_documents(game.kind)
+        .and_then(|dir| std::fs::metadata(dir.join("game.log.txt")).ok()?.modified().ok());
+    let stamp = (game.dir.clone(), game.version.map(|v| v.to_string()), game.dlcs.len(), stamps, profiles, log_time);
     if looked.get(&game.dir) == Some(&stamp) {
         return;
     }
@@ -474,6 +504,7 @@ fn look_at_game_mods(game: &Game, looked: &mut HashMap<PathBuf, ModsStamp>) {
         Err(error) => return log!("setup: the installed mods: the game can't be read: {error}"),
     };
     let (mod_trucks, apart) = tablet::mod_trucks_and_marks(&mods);
+    let (wanted, marks) = tablet_plan(game, &files, &mods, &mod_trucks, &apart);
     // The vehicles the tablet shows nothing in, as the installed mods have them now (the plugin reads them as the
     // truck changes).
     if let Some(dir) = ours.parent()
@@ -481,24 +512,17 @@ fn look_at_game_mods(game: &Game, looked: &mut HashMap<PathBuf, ModsStamp>) {
     {
         log!("setup: the tablet's vehicles to keep it blank in not written: {error}");
     }
-    let own = tablet::trucks(&files).unwrap_or_default();
-    let wanted: Vec<tablet::Spot> = own
-        .into_iter()
-        .chain(mod_trucks.iter().cloned())
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
     let present = tablet::trucks_in_mod(&ours);
     // The game's own screens as it has them now (a DLC installed since, as the Coaches DLC's coaches, or a script a
     // game update changed).
-    let game_screens_current = game_mod::game_screens_current(&files, &ours);
+    let game_screens_current = game_mod::game_screens_current(&files, &ours, game.kind);
     // YTHQ Tablet's own screens too: installed since the mod was made, or updated (its scripts are the trucks'
     // factory screens with it).
     let workshop = game.workshop();
+    let phones_current = game_mod::phone_screens_current(game.kind, workshop.as_deref(), &ours);
     let ythq_current = game_mod::ythq_screens_current(game.kind, workshop.as_deref(), &ours, &files);
-    let marks = cab_mark::for_tablet(&files, &mods, &mod_trucks, &profiles_mods(game));
     let marks_current = cab_mark::current(&marks, &ours);
-    if wanted != present || !game_screens_current || !ythq_current || !marks_current || !addons_current(&ours) {
+    if wanted != present || !game_screens_current || !phones_current || !ythq_current || !marks_current || !addons_current(&ours) {
         if !game_screens_current {
             log!("setup: the game's screens in WestPlay's mod aren't as the game has them (a DLC since, an update)");
         }
@@ -508,8 +532,8 @@ fn look_at_game_mods(game: &Game, looked: &mut HashMap<PathBuf, ModsStamp>) {
                  updated)"
             );
         }
-        let made =
-            game_mod::build(&files, &mod_trucks, &marks, game.kind, workshop.as_deref()).map_err(|e| e.to_string());
+        let made = game_mod::build_with_tablet_mounts(&files, &wanted, &marks, game.kind, workshop.as_deref())
+            .map_err(|e| e.to_string());
         let made = made.and_then(|(bytes, built)| {
             let dir = ours.parent().ok_or("no folder")?;
             game_mod::install(&bytes, dir, game.kind).map_err(|error| error.to_string())?;

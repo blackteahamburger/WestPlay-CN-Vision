@@ -5,6 +5,7 @@ import {
   FLAT,
   type HostMessage,
   type GameWeather,
+  type GpsReceiver,
   hasTruck,
   type JobInfo,
   type CoachJob,
@@ -73,7 +74,7 @@ import { receiveDetours, receiveFollowed, receiveRouteAnswer, receiveRoutes } fr
 import { type CoachAnchor, type Point, restLine, type RouteNode, routeSpans } from '../maps/route'
 import { DEFAULT_WALLPAPER_ID } from '../wallpapers'
 import { settingsShown } from './wallpaperRotation'
-import { isReleasedApp } from './apps'
+import { useSettings } from '../apps/settings/settings'
 import type { Appearance, AppearanceMode } from './appearance'
 import { afterRunningTransition, animateNavigation, launchFor, type LaunchOrigin } from './launch'
 import {
@@ -81,14 +82,13 @@ import {
   navigate,
   type NavigationAction,
   type NavigationState,
-  type Route,
   routeKey,
 } from './navigation'
 import { isIconStyle, setIcons, useLooks } from './looks'
 import type { OemMode } from './oem'
 import { INITIAL_POWER, power, type PowerEvent, type PowerState } from './power'
 import { DEFAULT_REFRESH_RATE, isRefreshRate, type RefreshRate } from './refreshRate'
-import { isScreenLayoutId, type ScreenLayoutId } from './screen'
+import { canHandOver, declaredReceiver, isScreenLayoutId, modelId, showBrand, type ScreenLayout } from './screen'
 import { DEFAULT_TEXT_SIZE, STEPS_ADDED_BELOW, toTextSize } from './textSize'
 import { DEFAULT_ICON_SIZE, toIconSize } from './iconSize'
 
@@ -122,6 +122,8 @@ export const DASHBOARD_WIDGET_DEFAULTS: Record<DashboardWidget, boolean> = {
  */
 interface CabinState {
   navigation: NavigationState
+  /** Changes only when the screen closes or the vehicle changes. */
+  screenSession: number
   appearanceMode: AppearanceMode
   wallpaperId: string
   /** A different wallpaper at each power-up (Settings › Wallpaper, state/wallpaperRotation.ts). */
@@ -252,10 +254,9 @@ interface CabinState {
   setTruckScreen(shown: boolean): void
 }
 
-/** What survives a restart of the app: where you were and your choices, never the power state. */
+/** User preferences survive a restart. The current page belongs to the powered screen. */
 type Persisted = Pick<
   CabinState,
-  | 'navigation'
   | 'appearanceMode'
   | 'wallpaperId'
   | 'rotateWallpaper'
@@ -279,10 +280,15 @@ type Persisted = Pick<
 
 const ALL_WIDGETS = DASHBOARD_WIDGET_DEFAULTS
 
+function freshScreen(state: CabinState) {
+  return { screenSession: state.screenSession + 1, navigation: INITIAL_NAVIGATION, truckScreen: false }
+}
+
 export const useCabin = create<CabinState>()(
   persist(
     (set) => ({
       navigation: INITIAL_NAVIGATION,
+      screenSession: 0,
       appearanceMode: 'auto',
       wallpaperId: DEFAULT_WALLPAPER_ID,
       rotateWallpaper: false,
@@ -391,11 +397,11 @@ export const useCabin = create<CabinState>()(
       powerEvent: (event) =>
         set((state) => {
           const next = power(state.power, event)
-          return { power: next, truckScreen: next.phase === 'off' ? false : state.truckScreen }
+          return event.type === 'electrics' && !event.on ? { power: next, ...freshScreen(state) } : { power: next }
         }),
       truckScreen: false,
       setTruckScreen: (truckScreen) =>
-        set({ truckScreen: truckScreen && useLive.getState().screenLayout !== 'tablet' }),
+        set({ truckScreen: truckScreen && canHandOver(useLive.getState()) }),
     }),
     {
       // The onboarding's demo keeps its own: it never changes the player's.
@@ -414,7 +420,6 @@ export const useCabin = create<CabinState>()(
       },
       storage: createJSONStorage(() => localStorage),
       partialize: (state): Persisted => ({
-        navigation: state.navigation,
         appearanceMode: state.appearanceMode,
         wallpaperId: state.wallpaperId,
         rotateWallpaper: state.rotateWallpaper,
@@ -444,15 +449,6 @@ export const useCabin = create<CabinState>()(
 function sanitize(stored: Partial<Persisted> | undefined): Partial<Persisted> {
   if (!stored) return {}
   const result: Partial<Persisted> = {}
-  if (stored.navigation && isRoute(stored.navigation.route) && Array.isArray(stored.navigation.recents)) {
-    const { route, recents, base } = stored.navigation
-    result.navigation = {
-      route,
-      recents: recents.filter(isReleasedApp),
-      // Saved before WestPlay remembered it: the screen shown, or the Dashboard (where it starts).
-      base: base === 'home' || base === 'dashboard' ? base : route.kind === 'home' ? 'home' : 'dashboard',
-    }
-  }
   if (stored.appearanceMode === 'auto' || stored.appearanceMode === 'dark' || stored.appearanceMode === 'light') {
     result.appearanceMode = stored.appearanceMode
   }
@@ -493,12 +489,6 @@ function sanitize(stored: Partial<Persisted> | undefined): Partial<Persisted> {
   return result
 }
 
-function isRoute(route: unknown): route is Route {
-  if (typeof route !== 'object' || route === null) return false
-  const { kind, app } = route as { kind?: unknown; app?: unknown }
-  return kind === 'home' || kind === 'dashboard' || (kind === 'app' && isReleasedApp(app))
-}
-
 /** A host can omit a lane row. Drop an incomplete row instead of displaying guessed directions. */
 function routeLanes(value: unknown): RouteLane[] | undefined {
   const isLane = (lane: unknown): lane is RouteLane =>
@@ -515,6 +505,7 @@ function routeLanes(value: unknown): RouteLane[] | undefined {
 export interface LiveState {
   telemetry: Telemetry | null
   truck: TruckInfo | null
+  gpsReceivers: Record<string, GpsReceiver>
   /** The player's job (`null`: none). */
   job: JobInfo | null
   /** The passenger job's leg (`null`: no passenger job): the SDK's `bus_job`. */
@@ -525,7 +516,7 @@ export interface LiveState {
   /** The trailer hitched (`null`: none; its fields are empty when there is one it doesn't name). */
   trailer: TrailerInfo | null
   /** The kind of screen the game draws WestPlay on; `null` until it has drawn one. */
-  screenLayout: ScreenLayoutId | null
+  screenLayout: ScreenLayout | null
   /** The cities whose garages the player owns, and their headquarters' (none until the host has read their
    * save). */
   ownedGarages: string[]
@@ -586,6 +577,8 @@ export interface LiveState {
   menuGone: boolean
   /** The keybind last pressed in the game, and how many so far (each press a new one). */
   keybind: { action: KeybindAction; count: number } | null
+  /** Independent of other shortcuts so the cluster sees every press between two frames. */
+  clusterToggles: number
   /** Whether the game runs under TruckersMP. */
   truckersmp: boolean
   /** Which game it runs (`null`: not known): only that game's servers are the player's. */
@@ -596,6 +589,8 @@ export interface LiveState {
   spectrum: readonly number[]
   /** The host draws the screen's cursor (`cursor` message): the page draws none of its own then. */
   cursorByHost: boolean
+  cursorPoint: [number, number, boolean] | null
+  tabletController: boolean
   /** The next traffic light ahead, as the host reads it from the game (`null`: none). */
   trafficLight: TrafficLight | null
 }
@@ -612,6 +607,7 @@ export interface Nearby {
 export const useLive = create<LiveState>()(() => ({
   telemetry: null,
   truck: previewTruck(),
+  gpsReceivers: {},
   job: null,
   coach: null,
   schedule: null,
@@ -634,11 +630,14 @@ export const useLive = create<LiveState>()(() => ({
   gameShown: true,
   menuGone: false,
   keybind: null,
+  clusterToggles: 0,
   truckersmp: false,
   truckersmpGame: null,
   nearby: null,
   spectrum: [],
   cursorByHost: false,
+  cursorPoint: null,
+  tabletController: false,
   trafficLight: null,
 }))
 
@@ -652,10 +651,10 @@ function previewTruck(): TruckInfo | null {
   return { brandId, brand: brandId, id: `vehicle.${model}`, name: model }
 }
 
-function previewLayout(): ScreenLayoutId | null {
+function previewLayout(): ScreenLayout | null {
   if (isInHost()) return null
   const layout = new URLSearchParams(location.search).get('layout')
-  return isScreenLayoutId(layout) ? layout : null
+  return layout === 'adaptive' || isScreenLayoutId(layout) ? layout : null
 }
 
 /**
@@ -673,6 +672,11 @@ export function connectHost(now: () => number = () => performance.now()): () => 
   const reportBrightness = () => postToHost({ type: 'brightness', level: useCabin.getState().brightness })
   reportBrightness()
   const stopReports = useCabin.subscribe((state, previous) => {
+    if (state.screenSession !== previous.screenSession) {
+      useSettings.setState(useSettings.getInitialState())
+      const keyboard = useKeyboard.getState()
+      if (keyboard.field) keyboard.detach(keyboard.field.id)
+    }
     if (state.truckScreen !== previous.truckScreen) report()
     if (state.brightness !== previous.brightness) reportBrightness()
   })
@@ -690,18 +694,31 @@ export function connectHost(now: () => number = () => performance.now()): () => 
 }
 
 function receiveHostMessage(now: () => number): (message: HostMessage) => void {
+  // Older hosts supply only the model. A blank SDK update can occur in the
+  // same cab, so retain the last known identity through that gap.
+  let lastModel = ''
+  const syncPower = () => {
+    const state = useLive.getState()
+    const cabin = useCabin.getState()
+    if (!canHandOver(state) && cabin.truckScreen) cabin.setTruckScreen(false)
+    const { telemetry, truck, screenLayout, gpsReceivers } = state
+    if (!telemetry) return
+    if (telemetry.electricEnabled) {
+      // Decide once per ignition. A model declaration only applies to an adaptive
+      // screen, so wait for both reports when either could affect this decision.
+      if (cabin.power.phase !== 'off') return
+      if (screenLayout === null && declaredReceiver(state)) return
+      if (!truck && (screenLayout === null || screenLayout === 'adaptive') && Object.keys(gpsReceivers).length) return
+    }
+    cabin.powerEvent({ type: 'electrics', on: telemetry.electricEnabled, at: now(), truckScreen: showBrand(state) })
+  }
+
   return (message) => {
     switch (message.type) {
       case 'telemetry': {
         const previous = useLive.getState().telemetry
         useLive.setState({ telemetry: message.data })
-        if (previous?.electricEnabled !== message.data.electricEnabled) {
-          // The tablet isn't the truck's screen: no brand as it starts.
-          const truckScreen = useLive.getState().screenLayout !== 'tablet'
-          useCabin
-            .getState()
-            .powerEvent({ type: 'electrics', on: message.data.electricEnabled, at: now(), truckScreen })
-        }
+        if (previous?.electricEnabled !== message.data.electricEnabled) syncPower()
         break
       }
       case 'webApp':
@@ -725,9 +742,20 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
       case 'trafficLight':
         useLive.setState({ trafficLight: message.light })
         break
-      case 'truck':
-        useLive.setState({ truck: hasTruck(message.data) ? message.data : null })
+      case 'gpsReceivers':
+        useLive.setState({ gpsReceivers: message.receivers })
+        syncPower()
         break
+      case 'truck': {
+        const truck = hasTruck(message.data) ? message.data : null
+        const model = truck ? modelId(truck) : ''
+        const changed = message.vehicleChanged || (lastModel && model && model !== lastModel)
+        if (model) lastModel = model
+        if (changed) useCabin.setState(freshScreen)
+        useLive.setState({ truck })
+        syncPower()
+        break
+      }
       case 'job':
         useLive.setState({ job: message.data.active ? message.data : null })
         break
@@ -831,10 +859,18 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
       case 'weather':
         useLive.setState({ weather: message.weather })
         break
-      case 'screen':
-        // A layout this UI doesn't know yet (newer plugin) is treated like a screen without a profile.
-        useLive.setState({ screenLayout: isScreenLayoutId(message.layout) ? message.layout : null })
+      case 'screen': {
+        // A navigation handover only applies to the display that requested it.
+        const tabletController = message.tablet ?? message.layout === 'tablet'
+        const switched = useLive.getState().tabletController !== tabletController
+        useLive.setState({
+          tabletController,
+          screenLayout: message.layout === 'adaptive' || isScreenLayoutId(message.layout) ? message.layout : null,
+        })
+        if (switched && useCabin.getState().truckScreen) useCabin.getState().setTruckScreen(false)
+        syncPower()
         break
+      }
       case 'settings': {
         const cabin = useCabin.getState()
         cabin.setOemMode(message.truckStrip === 'off' ? 'off' : 'auto')
@@ -866,7 +902,7 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         useLive.setState({ spectrum: message.bars })
         break
       case 'cursor':
-        useLive.setState({ cursorByHost: message.host })
+        useLive.setState({ cursorByHost: message.host, cursorPoint: message.host ? null : (message.point ?? null) })
         break
       case 'customize':
         useLooks.setState({ custom: { wallpapers: message.wallpapers, iconSets: message.iconSets } })
@@ -889,15 +925,11 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
       // (`count`), which is written on as it is: a page that reloaded (a truck changed) must still show the count
       // the plugin has, not start one of its own (owner 2026-11-29).
       case 'keybind':
-        useLive.setState((live) => ({
-          keybind: {
-            action: message.action,
-            count:
-              message.action === 'clusterToggle' && typeof message.count === 'number'
-                ? message.count
-                : (live.keybind?.count ?? 0) + 1,
-          },
-        }))
+        if (message.action === 'clusterToggle') {
+          useLive.setState((live) => ({ clusterToggles: message.count ?? live.clusterToggles + 1 }))
+        } else {
+          useLive.setState((live) => ({ keybind: { action: message.action, count: (live.keybind?.count ?? 0) + 1 } }))
+        }
         break
       case 'cab':
         // The truck's speakers, its driver's head and the camera, for the cabin page's own player: NetEase
@@ -939,7 +971,8 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         // The game closed: the screen goes off as with the truck's electrics (the kept apps go with it), and
         // the next game's first telemetry powers it on afresh.
         if (!message.running) {
-          useLive.setState({ telemetry: null })
+          lastModel = ''
+          useLive.setState({ telemetry: null, screenLayout: null, tabletController: false, cursorPoint: null, truck: null })
           useCabin.getState().powerEvent({ type: 'electrics', on: false, at: now() })
         }
         break
@@ -1058,7 +1091,10 @@ let latestNavigation = 0
  */
 export function go(action: NavigationAction, origin: LaunchOrigin | null = null): void {
   const id = ++latestNavigation
+  // A delayed animation must never reopen an app from a previous screen.
+  const session = useCabin.getState().screenSession
   afterRunningTransition(() => {
+    if (session !== useCabin.getState().screenSession) return
     const cabin = useCabin.getState()
     const before = cabin.navigation.route
     const after = navigate(cabin.navigation, action).route
@@ -1069,6 +1105,9 @@ export function go(action: NavigationAction, origin: LaunchOrigin | null = null)
       cabin.navigate(action)
       return
     }
-    animateNavigation(launchFor(before, after, origin), () => useCabin.getState().navigate(action))
+    animateNavigation(launchFor(before, after, origin), () => {
+      const current = useCabin.getState()
+      if (current.screenSession === session) current.navigate(action)
+    })
   })
 }

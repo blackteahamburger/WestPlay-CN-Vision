@@ -8,7 +8,7 @@
 //! the cursor goes dark there, as it did.
 //!
 //! It looks as the page's did (`shell.css`, `.cursor`): a soft white dot with a ring, its shadow outside it,
-//! shrinking while pressed; dark over something light; faded away after a while untouched. Each change moves on
+//! shrinking while pressed; dark over something light; hidden as soon as interaction ends. Each change moves on
 //! the page's own curve and times. The page is squeezed into the frame where it's laid out taller
 //! (`webview::Stage::set_page_place`), and so is the dot: the game stretches the frame back, and it's round.
 //!
@@ -16,6 +16,7 @@
 
 use std::time::{Duration, Instant};
 
+use westplay_shared::{PagePlace, SCREEN_HEIGHT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
@@ -41,14 +42,19 @@ const RADIUS: f32 = 22.0;
 const RING: f32 = 2.0;
 const SHADOW_DOWN: f32 = 4.0;
 const SHADOW_BLUR: f32 = 16.0;
+/// Furthest extent of the blur in page pixels at scale 1, including its downward offset.
+const REACH: f32 = RADIUS + SHADOW_DOWN + 3.0 * SHADOW_BLUR / 2.0;
 /// How small it is while pressed.
 const PRESSED_SCALE: f32 = 0.82;
-/// How long it stays untouched before it fades away (`Cursor.tsx`, `IDLE_MS`).
-const IDLE_AFTER: Duration = Duration::from_secs(5);
-/// How long each change takes, as the page's transitions: fading, shrinking, its colours.
-const FADE: Duration = Duration::from_millis(600);
+/// Duration of press and colour changes.
 const SHRINK: Duration = Duration::from_millis(120);
 const COLOUR: Duration = Duration::from_millis(260);
+
+/// Scale each screen's dot by the short edge of its logical page, before projection into the frame.
+/// Limit exceptionally small pages to keep a visible press animation.
+pub fn page_scale(width: u32, height: u32) -> f32 {
+    (width.min(height) as f32 / SCREEN_HEIGHT as f32).clamp(0.75, 1.5)
+}
 
 /// Apple's own curve, as every WestPlay transition moves on (`shell.css`, `--motion-ease`: a critically damped
 /// spring, `1 - (1 + wt)e^-wt`, settled at its end), the same samples, followed straight between them as CSS's
@@ -100,31 +106,40 @@ impl Tween {
     }
 }
 
-/// Where the page is on the frame: its left and top (frame pixels) and how much it's squeezed down it (the frame's
-/// rows for each of its pixels): the whole frame, laid out taller and squeezed, or a bus's Gps part's glass
+/// The page offset and horizontal and vertical scale in the captured frame
 /// (`westplay_shared::page_place`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     pub left: f32,
     pub top: f32,
     pub squeeze: f32,
+    pub stretch: f32,
+}
+
+impl From<PagePlace> for Placement {
+    fn from(page: PagePlace) -> Self {
+        Self {
+            left: page.left as f32,
+            top: page.top as f32,
+            stretch: page.columns.max(1) as f32 / page.width.max(1) as f32,
+            squeeze: page.rows.max(1) as f32 / page.height.max(1) as f32,
+        }
+    }
 }
 
 impl Placement {
     /// The frame's pixel at the page's (`x`, `y`).
     pub fn frame_point(&self, x: f32, y: f32) -> (f32, f32) {
-        (self.left + x, self.top + y * self.squeeze)
+        (self.left + x * self.stretch, self.top + y * self.squeeze)
     }
 }
 
-/// The cursor as it looks now, to draw: where (page pixels), how seen (0 to 1), how big (1: as it rests), how
-/// dark (0: white, 1: dark, over something light) and how pressed in colour (0 to 1); and where it may be seen
-/// ([`Area`]; `None`: anywhere).
+/// The cursor's position in page pixels, scale, tone and press colour.
+/// A tone of 0 is white and 1 is dark. An optional [`Area`] clips the cursor.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub x: f32,
     pub y: f32,
-    pub opacity: f32,
     pub scale: f32,
     pub tone: f32,
     pub press: f32,
@@ -152,8 +167,6 @@ pub struct Mouse {
     pub x: f32,
     pub y: f32,
     pub pressed: bool,
-    /// It moved, clicked or scrolled this turn.
-    pub used: bool,
     /// Wheel counts taken for the site's page's own zoom (the right Ctrl held over it, `pointer::Pointer::update`):
     /// positive away from the player, larger. 0: none this turn, and the wheel went to the page to scroll.
     pub zoom: i32,
@@ -163,11 +176,7 @@ pub struct Cursor {
     active: bool,
     x: f32,
     y: f32,
-    pressed: bool,
-    light: bool,
     area: Option<Area>,
-    last_used: Instant,
-    opacity: Tween,
     scale: Tween,
     tone: Tween,
     press: Tween,
@@ -179,60 +188,34 @@ impl Cursor {
             active: false,
             x: 0.0,
             y: 0.0,
-            pressed: false,
-            light: false,
             area: None,
-            last_used: now,
-            opacity: Tween::at(0.0, now),
             scale: Tween::at(1.0, now),
             tone: Tween::at(0.0, now),
             press: Tween::at(0.0, now),
         }
     }
 
-    /// Follows the mouse, each turn: shown at once as it comes into the page, faded away after a while untouched
-    /// and back as it's used. Let go of (the interaction key released) is left untouched too (owner 2026-10-27:
-    /// it went at once): it stays where it was, a press let go, and fades as untouched; taken up again before it's
-    /// gone, it goes on from where it is.
+    /// Only an active interaction owns the cursor. Stationary holds and toggle mode stay visible.
     pub fn follow(&mut self, mouse: Mouse, now: Instant) {
-        if !mouse.active {
-            if self.active {
-                self.active = false;
-                self.pressed = false;
-                self.scale.aim(1.0, SHRINK, now);
-                self.press.aim(0.0, COLOUR, now);
-            }
-            // Only ever going: never shown while let go.
-            if now.saturating_duration_since(self.last_used) >= IDLE_AFTER {
-                self.opacity.aim(0.0, FADE, now);
-            }
+        let entering = !self.active;
+        self.active = mouse.active;
+        if !self.active {
             return;
         }
-        if !self.active {
-            self.active = true;
-            self.last_used = now;
-            // Gone: shown at once where the mouse is; still seen: on from there.
-            if self.opacity.value(now) <= 0.0 {
-                self.opacity.snap(1.0, now);
-                self.scale.snap(if mouse.pressed { PRESSED_SCALE } else { 1.0 }, now);
-                self.press.snap(f32::from(u8::from(mouse.pressed)), now);
-            }
-        }
         (self.x, self.y) = (mouse.x, mouse.y);
-        if mouse.used || mouse.pressed != self.pressed {
-            self.last_used = now;
+        let scale = if mouse.pressed { PRESSED_SCALE } else { 1.0 };
+        let press = f32::from(u8::from(mouse.pressed));
+        if entering {
+            self.scale.snap(scale, now);
+            self.press.snap(press, now);
+        } else {
+            self.scale.aim(scale, SHRINK, now);
+            self.press.aim(press, COLOUR, now);
         }
-        self.pressed = mouse.pressed;
-        self.scale.aim(if mouse.pressed { PRESSED_SCALE } else { 1.0 }, SHRINK, now);
-        self.press.aim(f32::from(u8::from(mouse.pressed)), COLOUR, now);
-        // Not while a button is held: a drag can pause without the cursor going.
-        let idle = !mouse.pressed && now.saturating_duration_since(self.last_used) >= IDLE_AFTER;
-        self.opacity.aim(if idle { 0.0 } else { 1.0 }, FADE, now);
     }
 
     /// Whether what's under the cursor is light, as the page says (it goes dark there).
     pub fn set_light(&mut self, light: bool, now: Instant) {
-        self.light = light;
         self.tone.aim(f32::from(u8::from(light)), COLOUR, now);
     }
 
@@ -241,13 +224,18 @@ impl Cursor {
         self.area = area;
     }
 
-    /// How it looks now (`None`: not seen at all).
+    /// Apply this screen's scale to the current animation without changing the hit point.
+    pub fn look_for_page(&self, now: Instant, width: u32, height: u32) -> Option<Look> {
+        let mut look = self.look(now)?;
+        look.scale *= page_scale(width, height);
+        Some(look)
+    }
+
+    /// Animation state before applying the current page's scale (`None`: not seen at all).
     pub fn look(&self, now: Instant) -> Option<Look> {
-        let opacity = self.opacity.value(now);
-        (opacity > 0.0).then(|| Look {
+        self.active.then(|| Look {
             x: self.x,
             y: self.y,
-            opacity,
             scale: self.scale.value(now),
             tone: self.tone.value(now),
             press: self.press.value(now),
@@ -290,7 +278,7 @@ fn colours(look: &Look) -> (Colour, Colour, Colour) {
     let on_dark = mix(white(0.35), white(0.6), look.press);
     let on_light = mix(black(0.2), black(0.36), look.press);
     let fill = mix(on_dark, on_light, look.tone);
-    let ring = mix(white(0.85), black(0.72), look.tone);
+    let ring = white(0.98);
     let shadow = mix(black(0.35), black(0.18), look.tone);
     (fill, ring, shadow)
 }
@@ -349,7 +337,7 @@ impl Painter {
     /// `light` as the frame's is (`brightness.rs`).
     pub fn draw(&self, look: &Look, placement: Placement, light: f32) -> Result<()> {
         let (fill, ring, shadow) = colours(look);
-        let (fill, ring) = (lit(fill, light), lit(ring, light));
+        let fill = lit(fill, light);
         let radius = RADIUS * look.scale;
         let down = SHADOW_DOWN * look.scale;
         let sigma = SHADOW_BLUR / 2.0 * look.scale;
@@ -361,23 +349,23 @@ impl Painter {
             let context = &self.context;
             context.BeginDraw();
             // Page pixels: the page where it is on the frame, squeezed into it.
-            let Placement { left, top, squeeze } = placement;
-            context.SetTransform(&Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: squeeze, M31: left, M32: top });
-            // The whole cursor seen as one, fading, and only within its area (under the black corners).
+            let Placement { left, top, squeeze, stretch } = placement;
+            context.SetTransform(&Matrix3x2 { M11: stretch, M12: 0.0, M21: 0.0, M22: squeeze, M31: left, M32: top });
+            // Clip the whole cursor to its area, under the black corners.
             let within = match look.area {
                 Some(area) => Some(self.within(&area)?),
                 None => None,
             };
-            let mut whole = layer(look.opacity, within);
+            let mut whole = layer(within);
             context.PushLayer(&whole, None);
 
             // Its shadow, outside it only (CSS clips an outer shadow at its element): the dot's own shape
             // taken out of an area around it.
-            let reach = radius + down + 3.0 * sigma;
+            let reach = REACH * look.scale;
             let around =
                 D2D_RECT_F { left: look.x - reach, top: look.y - reach, right: look.x + reach, bottom: look.y + reach };
             let outside = self.outside(&around, &dot)?;
-            let mut clipped = layer(1.0, Some(outside));
+            let mut clipped = layer(Some(outside));
             context.PushLayer(&clipped, None);
             let edge = radius + 3.0 * sigma;
             let stops: Vec<D2D1_GRADIENT_STOP> = (0..=12)
@@ -409,6 +397,10 @@ impl Painter {
             // The layer's mask is ours to let go of (the parameters hold it without dropping it).
             drop(std::mem::ManuallyDrop::take(&mut clipped.geometricMask));
 
+            // The game can also be visible through transparent UI. Keep a black
+            // outer edge and white inner edge independent of tone and brightness.
+            let edge = context.CreateSolidColorBrush(&straight(black(0.92)), None)?;
+            context.DrawEllipse(&dot, &edge, 6.0 * look.scale, None);
             // The dot, and its ring just inside its edge.
             let brush = context.CreateSolidColorBrush(&straight(fill), None)?;
             context.FillEllipse(&dot, &brush);
@@ -447,14 +439,14 @@ impl Painter {
     }
 }
 
-/// A layer seen `opacity` times, clipped to `mask` if given.
-fn layer(opacity: f32, mask: Option<ID2D1Geometry>) -> D2D1_LAYER_PARAMETERS1 {
+/// A layer clipped to `mask` if given.
+fn layer(mask: Option<ID2D1Geometry>) -> D2D1_LAYER_PARAMETERS1 {
     D2D1_LAYER_PARAMETERS1 {
         contentBounds: D2D_RECT_F { left: f32::MIN, top: f32::MIN, right: f32::MAX, bottom: f32::MAX },
         geometricMask: std::mem::ManuallyDrop::new(mask),
         maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
         maskTransform: Matrix3x2::identity(),
-        opacity,
+        opacity: 1.0,
         opacityBrush: std::mem::ManuallyDrop::new(None),
         layerOptions: D2D1_LAYER_OPTIONS1_NONE,
     }
@@ -478,8 +470,8 @@ fn straight(colour: Colour) -> D2D1_COLOR_F {
 mod tests {
     use super::*;
 
-    fn mouse(x: f32, y: f32, pressed: bool, used: bool) -> Mouse {
-        Mouse { active: true, x, y, pressed, used, zoom: 0 }
+    fn mouse(x: f32, y: f32, pressed: bool) -> Mouse {
+        Mouse { active: true, x, y, pressed, zoom: 0 }
     }
 
     #[test]
@@ -493,69 +485,29 @@ mod tests {
     }
 
     #[test]
-    fn shows_at_once_and_stays_a_while_let_go() {
+    fn visibility_tracks_interaction_even_when_stationary_and_on_immediate_reentry() {
         let start = Instant::now();
-        let later = |ms| start + Duration::from_millis(ms);
+        let later = start + Duration::from_secs(60);
         let mut cursor = Cursor::new(start);
-        // Never let go of before (WestPlay starting): nothing, whatever the time.
-        cursor.follow(Mouse::default(), start);
-        assert_eq!(cursor.look(start), None);
-        cursor.follow(mouse(100.0, 50.0, true, true), later(10));
-        let look = cursor.look(later(10)).unwrap();
-        assert_eq!((look.x, look.y, look.opacity), (100.0, 50.0, 1.0));
-        // Let go of (pressed then): where it was, its press let go, until five seconds from its last use...
-        for ms in [20, 2_000, 5_009] {
-            cursor.follow(Mouse::default(), later(ms));
-        }
-        let still = cursor.look(later(5_009)).unwrap();
-        assert_eq!((still.x, still.y, still.opacity, still.scale), (100.0, 50.0, 1.0, 1.0));
-        // ...then fading as untouched, and gone.
-        cursor.follow(Mouse::default(), later(5_010));
-        cursor.follow(Mouse::default(), later(5_310));
-        let fading = cursor.look(later(5_310)).unwrap().opacity;
-        assert!(fading > 0.0 && fading < 0.1, "{fading}");
-        cursor.follow(Mouse::default(), later(5_700));
-        assert_eq!(cursor.look(later(5_700)), None);
-        // Taken up again: shown at once where the mouse is.
-        cursor.follow(mouse(30.0, 40.0, false, false), later(6_000));
-        assert_eq!(cursor.look(later(6_000)).unwrap().opacity, 1.0);
-        // Let go of and taken up again before it's gone: on from where it is, not shown anew.
-        cursor.follow(Mouse::default(), later(6_100));
-        cursor.follow(mouse(31.0, 40.0, false, true), later(6_200));
-        let back = cursor.look(later(6_200)).unwrap();
-        assert_eq!((back.x, back.opacity), (31.0, 1.0));
-    }
-
-    #[test]
-    fn fades_away_untouched_and_back_as_its_used() {
-        let start = Instant::now();
-        let mut cursor = Cursor::new(start);
-        cursor.follow(mouse(10.0, 10.0, false, true), start);
-        let later = |ms| start + Duration::from_millis(ms);
-        // Untouched: seen until five seconds, then fading over 600 ms.
-        cursor.follow(mouse(10.0, 10.0, false, false), later(4_999));
-        assert_eq!(cursor.look(later(4_999)).unwrap().opacity, 1.0);
-        cursor.follow(mouse(10.0, 10.0, false, false), later(5_000));
-        let fading = cursor.look(later(5_300)).unwrap().opacity;
-        assert!(fading > 0.0 && fading < 0.1, "{fading}");
-        assert_eq!(cursor.look(later(5_600)), None);
-        // Held pressed, it never fades.
-        let mut held = Cursor::new(start);
-        held.follow(mouse(10.0, 10.0, true, true), start);
-        held.follow(mouse(10.0, 10.0, true, false), later(9_000));
-        assert_eq!(held.look(later(9_000)).unwrap().opacity, 1.0);
-        // Moved again: back, fading in from where it was.
-        cursor.follow(mouse(12.0, 10.0, false, true), later(6_000));
-        let back = cursor.look(later(6_300)).unwrap().opacity;
-        assert!(back > 0.9 && back < 1.0, "{back}");
+        assert!(cursor.look(start).is_none());
+        let held = mouse(100.0, 50.0, true);
+        cursor.follow(held, start);
+        assert!(cursor.look(start).is_some());
+        cursor.follow(mouse(100.0, 50.0, false), later);
+        assert!(cursor.look(later).is_some());
+        cursor.follow(Mouse::default(), later);
+        assert!(cursor.look(later).is_none());
+        cursor.follow(mouse(31.0, 70.0, false), later);
+        let back = cursor.look(later).unwrap();
+        assert_eq!((back.x, back.y, back.scale, back.press), (31.0, 70.0, 1.0, 0.0));
     }
 
     #[test]
     fn shrinks_while_pressed_and_goes_dark_over_light() {
         let start = Instant::now();
         let mut cursor = Cursor::new(start);
-        cursor.follow(mouse(10.0, 10.0, false, true), start);
-        cursor.follow(mouse(10.0, 10.0, true, false), start);
+        cursor.follow(mouse(10.0, 10.0, false), start);
+        cursor.follow(mouse(10.0, 10.0, true), start);
         cursor.set_light(true, start);
         let later = start + Duration::from_millis(300);
         let look = cursor.look(later).unwrap();
@@ -563,17 +515,17 @@ mod tests {
         assert!((look.tone - 1.0).abs() < 1e-2 && (look.press - 1.0).abs() < 1e-2);
         let (fill, ring, _) = colours(&look);
         assert!(fill.r < 0.01 && (fill.a - 0.36).abs() < 0.01, "{fill:?}");
-        assert!(ring.r < 0.01 && (ring.a - 0.72).abs() < 0.01, "{ring:?}");
+        assert_eq!(ring, white(0.98));
     }
 
     #[test]
     fn a_page_on_a_buss_glass_has_its_points_where_its_glass_is_on_the_frame() {
         // The whole frame, laid out 1280 x 793 (squeezed 720 / 793): straight down, squeezed.
-        let whole = Placement { left: 0.0, top: 0.0, squeeze: 720.0 / 793.0 };
+        let whole = Placement { left: 0.0, top: 0.0, stretch: 1.0, squeeze: 720.0 / 793.0 };
         assert_eq!(whole.frame_point(100.0, 793.0), (100.0, 720.0));
         // Oyuncuyusbis' tablet's glass (`westplay_shared::page_place`): the page's corner at (27, 15) on the frame,
         // its 744 rows on 690.
-        let tablet = Placement { left: 27.0, top: 15.0, squeeze: 690.0 / 744.0 };
+        let tablet = Placement { left: 27.0, top: 15.0, stretch: 1.0, squeeze: 690.0 / 744.0 };
         assert_eq!(tablet.frame_point(0.0, 0.0), (27.0, 15.0));
         let (x, y) = tablet.frame_point(1226.0, 744.0);
         assert!((x - 1253.0).abs() < 1e-3 && (y - 705.0).abs() < 1e-3, "{x}, {y}");
@@ -585,9 +537,54 @@ mod tests {
         let half = mix(white(1.0), black(0.0), 0.5);
         assert_eq!((half.r, half.a), (1.0, 0.5));
         // The page's own colours at rest.
-        let rest = Look { x: 0.0, y: 0.0, opacity: 1.0, scale: 1.0, tone: 0.0, press: 0.0, area: None };
+        let rest = Look { x: 0.0, y: 0.0, scale: 1.0, tone: 0.0, press: 0.0, area: None };
         let (fill, ring, shadow) = colours(&rest);
-        assert_eq!((fill, ring, shadow), (white(0.35), white(0.85), black(0.35)));
+        assert_eq!((fill, ring, shadow), (white(0.35), white(0.98), black(0.35)));
+    }
+
+    #[test]
+    fn follows_each_pages_short_edge_without_accumulating_scale() {
+        let now = Instant::now();
+        let mut cursor = Cursor::new(now);
+        assert!(cursor.look_for_page(now, 1280, 720).is_none());
+        cursor.follow(mouse(210.0, 350.0, false), now);
+        for (width, height, diameter) in [
+            (1280, 720, 44.0),
+            (720, 1520, 44.0),
+            (1280, 960, 44.0 * 4.0 / 3.0),
+            (960, 1280, 44.0 * 4.0 / 3.0),
+            (600, 1280, 44.0 * 5.0 / 6.0),
+            (1280, 400, 33.0),
+            (1280, 1280, 66.0),
+            (1280, 720, 44.0),
+        ] {
+            let look = cursor.look_for_page(now, width, height).unwrap();
+            assert!((2.0 * RADIUS * look.scale - diameter).abs() < 0.001, "{width}x{height}");
+            assert_eq!((look.x, look.y), (210.0, 350.0));
+        }
+    }
+
+    #[test]
+    fn page_scale_and_press_share_the_same_centre() {
+        let start = Instant::now();
+        let mut cursor = Cursor::new(start);
+        cursor.follow(mouse(480.0, 640.0, false), start);
+        let rest = cursor.look_for_page(start, 960, 1280).unwrap();
+        cursor.follow(mouse(480.0, 640.0, true), start);
+        let pressed = cursor.look_for_page(start + SHRINK, 960, 1280).unwrap();
+        assert!((pressed.scale - rest.scale * PRESSED_SCALE).abs() < 0.001);
+        assert_eq!((pressed.x, pressed.y), (rest.x, rest.y));
+        cursor.follow(mouse(480.0, 640.0, false), start + SHRINK);
+        let released = cursor.look_for_page(start + SHRINK * 2, 960, 1280).unwrap();
+        assert!((released.scale - rest.scale).abs() < 0.001);
+    }
+
+    #[test]
+    fn portrait_cursor_is_round_without_moving_the_hit_point() {
+        let p = Placement { left: 0.0, top: 0.0, squeeze: 720.0 / 1280.0, stretch: 1280.0 / 600.0 };
+        let (x, y) = p.frame_point(300.0, 640.0);
+        assert!((x - 640.0).abs() < 0.001 && (y - 360.0).abs() < 0.001);
+        assert!((p.stretch * 600.0 / 1280.0 - p.squeeze * 1280.0 / 720.0).abs() < 0.0001);
     }
 
     /// The real drawing, on this PC's GPU: the cursor over a dark and a light half, at rest, pressed and dark,
@@ -629,16 +626,9 @@ mod tests {
         let painter = Painter::new(&gpu, &texture).unwrap();
         // A page 1.25 times the frame's height: squeezed to 0.8, the dot drawn 0.8 as tall.
         let squeeze = 0.8;
-        let at = |x: f32, scale: f32, tone: f32, press: f32| Look {
-            x,
-            y: 80.0 / squeeze,
-            opacity: 1.0,
-            scale,
-            tone,
-            press,
-            area: None,
-        };
-        let placement = Placement { left: 0.0, top: 0.0, squeeze };
+        let at =
+            |x: f32, scale: f32, tone: f32, press: f32| Look { x, y: 80.0 / squeeze, scale, tone, press, area: None };
+        let placement = Placement { left: 0.0, top: 0.0, squeeze, stretch: 1.0 };
         painter.draw(&at(100.0, 1.0, 0.0, 0.0), placement, 1.0).unwrap();
         painter.draw(&at(240.0, PRESSED_SCALE, 1.0, 1.0), placement, 1.0).unwrap();
         painter.draw(&at(330.0, 1.0, 1.0, 0.0), placement, 1.0).unwrap();
@@ -647,6 +637,10 @@ mod tests {
         painter
             .draw(&Look { x: 8.0, y: 8.0 / squeeze, area: Some(corner), ..at(0.0, 1.0, 0.0, 0.0) }, placement, 1.0)
             .unwrap();
+
+        // Simulate an unseen game map with a dark/light boundary through the hotspot.
+        let map = Area { radius: 0.0, ..corner };
+        painter.draw(&Look { area: Some(map), ..at(200.0, 1.0, 0.0, 0.0) }, placement, 1.0).unwrap();
 
         desc.Usage = D3D11_USAGE_STAGING;
         desc.BindFlags = 0;
@@ -680,12 +674,16 @@ mod tests {
         // dot drawn inside it.
         assert_eq!((grey(0, 0), grey(1, 8), grey(8, 1), grey(4, 4)), (20, 20, 20, 20));
         assert!(grey(24, 14) > 40, "the dot within its area: {}", grey(24, 14));
+        assert!(grey(179, 80) > 180, "light ring over the dark map");
+        assert!(grey(223, 80) < 85, "dark outline over the light map");
         // Its middle at rest, white at 0.35 over 20: about 101.
         let middle = grey(100, 80);
         assert!((95..=108).contains(&middle), "rest middle {middle}");
-        // Its ring, white at 0.85, one pixel inside the edge (22 page pixels: across, unsqueezed).
+        // Its ring, white at 0.98, one pixel inside the edge (22 page pixels: across, unsqueezed).
         let ring = grey(100 + 21, 80);
         assert!(ring > 180, "ring {ring}");
+        assert!(grey(330 + 21, 80) > 225, "white inner ring over a bright page");
+        assert!(grey(330 + 23, 80) < 85, "dark outer ring over a bright page");
         // Dark over light: black at 0.2 over 235, about 188.
         let dark = grey(330, 80);
         assert!((180..=196).contains(&dark), "dark middle {dark}");
