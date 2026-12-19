@@ -28,7 +28,7 @@ describe('a round of maps being prepared', () => {
   })
 
   it("tells TruckersMP's maps apart, all in TruckersMP's folder", () => {
-    const tmp = 'C:\TruckersMP\installation'
+    const tmp = 'C:\\TruckersMP\\installation'
     // ETS2's made, ATS's being made: the round is ATS's, half way (it read ETS2's, made, as 100%).
     const before: ProfileMap[] = [
       { game: 'ets2', dir: tmp, folder: '', status: ready, truckersmp: true },

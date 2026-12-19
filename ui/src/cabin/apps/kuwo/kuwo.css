@@ -118,10 +118,10 @@
   flex: none;
 }
 
-.kw-tab {
-  padding: 12px 24px;
+.kw-tabs .kw-tab {
+  padding: 10px 12px;
   border-radius: 999px;
-  font-size: var(--kw-type-body);
+  font-size: min(26px, var(--kw-type-body));
   color: var(--kw-dim);
   /* 2026-12-11 玩家：推荐/最近播放这两个字太小了，在车机屏上不好点。字大一级，整颗按钮也垫高到能点中。 */
   min-height: 52px;
@@ -139,6 +139,13 @@
   background: var(--kw-blue);
 }
 
+.kw-search .text-field {
+  --field: var(--kw-raised-2);
+  --text: var(--kw-text);
+  --text-dim: var(--kw-dim);
+  font-size: min(26px, var(--kw-type-body));
+}
+
 .kw-search {
   flex: 1 1 auto;
   min-width: 120px;
@@ -147,14 +154,14 @@
 
 /* 窄面板（车机那个 16:9 的页面就是）：三个 tab（推荐 / 最近播放 / 我的歌单）要一起留在这一行里，
    所以这里把字与内边距收一点、牌子只留标记，搜索框也肯再窄一些。桌子上的宽窗口仍用上面的尺寸。 */
-@container (max-width: 820px) {
+@container (max-width: 1000px) {
   .kw-top {
     gap: 10px;
   }
 
-  .kw-tab {
-    padding: 11px 18px;
-    font-size: var(--kw-type-label);
+  .kw-tabs .kw-tab {
+    padding: 8px;
+    font-size: min(3.5cqw, 23px, var(--kw-type-label));
     min-height: 48px;
   }
 
@@ -165,6 +172,22 @@
   .kw-search {
     min-width: 96px;
     max-width: none;
+  }
+}
+
+@container (max-width: 680px) {
+  .kw-top {
+    flex-wrap: wrap;
+  }
+
+  .kw-search {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .kw-tabs {
+    flex: 1;
+    justify-content: space-evenly;
   }
 }
 

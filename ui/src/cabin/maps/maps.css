@@ -177,7 +177,8 @@
 
 .map-compass text {
   fill: currentColor;
-  font-size: calc(17px * var(--text-scale, 1));
+  /* The dial already scales with the icon slider. Leave the north arrow clear. */
+  font-size: min(20px, calc(17px * var(--text-scale, 1)));
   font-weight: 600;
 }
 
@@ -308,8 +309,16 @@
   flex: none;
 }
 
+/* Measure the room beside the arrow after the icon zoom on the card is applied. */
+.guidance-step .guidance-copy {
+  flex: 1;
+  min-width: 0;
+  container-type: inline-size;
+}
+
 .guidance-distance {
-  font-size: calc(44px * var(--text-scale, 1));
+  font-size: min(calc(var(--distance-size, 44px) * var(--text-scale, 1)), 19cqw);
+  white-space: nowrap;
   font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.05;
@@ -317,7 +326,7 @@
 }
 
 .guidance-instruction {
-  font-size: calc(24px * var(--text-scale, 1));
+  font-size: min(calc(var(--instruction-size, 24px) * var(--text-scale, 1)), 13cqw);
   font-weight: 600;
   line-height: 1.2;
   margin-top: 2px;
@@ -373,8 +382,7 @@
   grid-area: 1 / 1;
   place-self: start;
   /* Keep the map visible even when the card's own zoom enlarges its contents. */
-  --banner-max-width: min(100%, 40cqw / var(--icon-scale, 1));
-  max-width: min(520px, var(--banner-max-width));
+  width: min(100%, clamp(300px, 40cqw, 460px) / var(--icon-scale, 1));
   max-height: 100%;
   overflow-y: auto;
   /* A narrow map needs room for full-size text on a small card and for lane cells on a large one. */
@@ -410,12 +418,16 @@
 
 .guidance-banner > .lane-strip,
 .guidance-banner > .guidance-then-slot {
-  /* The lane SVGs and the next turn fit the banner; only the main instruction sets its intrinsic width. */
+  /* The lane SVGs and the next turn fit the banner. */
   contain: inline-size;
 }
 
-.guidance-banner .guidance-step .guidance-copy {
-  min-inline-size: 0;
+.guidance-banner .guidance-step .maneuver-glyph {
+  max-width: calc(76px / var(--icon-scale, 1));
+  max-height: calc(76px / var(--icon-scale, 1));
+}
+
+.guidance-banner .guidance-instruction {
   overflow-wrap: anywhere;
 }
 

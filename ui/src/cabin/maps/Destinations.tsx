@@ -223,10 +223,10 @@ function Home({
   )
 }
 
-/** What stopping at each of `places` would add to the trip (seconds on the map's ground), by place: asked
+/** What stopping at each of `places` would add to the trip (seconds on the map's ground), by map node: asked
  * of the host once per set of places shown, on a route. */
-function useDetours(places: Destination[], onRoute: boolean): Map<Destination, number> {
-  const [found, setFound] = useState<{ key: string; seconds: Map<Destination, number> }>({
+function useDetours(places: Destination[], onRoute: boolean): Map<string, number> {
+  const [found, setFound] = useState<{ key: string; seconds: Map<string, number> }>({
     key: '',
     seconds: new Map(),
   })
@@ -234,14 +234,15 @@ function useDetours(places: Destination[], onRoute: boolean): Map<Destination, n
   useEffect(() => {
     if (!key) return
     let current = true
-    askDetours(places.map((place) => place.node)).then((seconds) => {
+    const nodes = key.split(',')
+    askDetours(nodes).then((seconds) => {
       if (!current) return
-      const byPlace = new Map<Destination, number>()
-      places.forEach((place, index) => {
+      const byNode = new Map<string, number>()
+      nodes.forEach((node, index) => {
         const added = seconds[index]
-        if (added !== null && added !== undefined) byPlace.set(place, added)
+        if (added !== null && added !== undefined) byNode.set(node, added)
       })
-      setFound({ key, seconds: byPlace })
+      setFound({ key, seconds: byNode })
     })
     return () => {
       current = false
@@ -281,7 +282,7 @@ export function PlaceList({
           place={place}
           from={from}
           along={along?.get(place)}
-          detour={detours.get(place)}
+          detour={detours.get(place.node)}
           onChoose={onChoose}
         />
       ))}

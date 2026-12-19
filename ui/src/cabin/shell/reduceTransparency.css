@@ -9,8 +9,8 @@
   backdrop-filter: none !important;
 }
 
-/* Liquid Glass (the sidebar, every .glass, the Dashboard's widgets, the keyboard, the volume pill: liquidGlass.css),
-   the chips under the Home screen's names. Its lens and frost go with the backdrop filters (above); of its rim a
+/* Liquid Glass (the sidebar, every .glass, the Dashboard's widgets, the keyboard, the volume pill: liquidGlass.css).
+   Its lens and frost go with the backdrop filters (above); of its rim a
    faint drawn line stays, no light or shade playing on it, and nothing glows inside: flat. */
 :root.reduce-transparency .shell,
 :root.reduce-transparency .shell .glass {
@@ -21,7 +21,6 @@
 }
 
 :root.reduce-transparency .shell {
-  --chip: #2c2c2e;
   --keyboard-glass: #1c1c1e;
   --key: #48484a;
   --key-fn: #2c2c2e;
@@ -40,7 +39,6 @@
 }
 
 :root.reduce-transparency .shell.appearance-light {
-  --chip: #e5e5ea;
   --keyboard-glass: #d1d3d9;
   --key: #fff;
   --key-fn: #aeb3be;

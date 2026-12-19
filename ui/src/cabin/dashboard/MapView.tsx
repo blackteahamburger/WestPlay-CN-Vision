@@ -91,7 +91,13 @@ export function MapView({ interactive = false, pluginApp }: { interactive?: bool
                   {limit}
                 </div>
               )}
-              {speed > 0 && <div className={`speed-badge${limit > 0 && speed > limit ? ' over' : ''}`}>{speed}</div>}
+              {speed > 0 && (
+                <div
+                  className={`speed-badge${speed >= 100 ? ' three-digits' : ''}${limit > 0 && speed > limit ? ' over' : ''}`}
+                >
+                  {speed}
+                </div>
+              )}
             </div>
           </div>
           {/* The turn ahead, over the map: always mounted, and the Dashboard shows it only while its map has
@@ -132,19 +138,33 @@ function TripPill() {
             telemetry.navigationTime,
           )
         : null
-      const total = formatTripTime(minutes, text)
       return [
         formatGameTime(Math.round(cabClock(telemetry, state.clockShift) + minutes), clock),
-        stop ? `${formatTripTime(stop.minutes, text)} | ${total}` : total,
+        stop ? formatTripTime(stop.minutes, text) : null,
+        formatTripTime(minutes, text),
         formatTripDistance(telemetry.navigationDistance, text.decimal, state.mph),
-      ]
+      ] as const
     }),
   )
   if (!trip) return null
-  const [arrival, time, distance] = trip
+  const [arrival, stop, time, distance] = trip
   return (
-    <div className="eta-pill glass">
-      <b>{arrival}</b> {text.arrival} <span className="dot">·</span> {time} <span className="dot">·</span> {distance}
+    <div className="trip-band">
+      <div className="eta-pill glass">
+        <span>
+          <b>{arrival}</b> {text.arrival}
+        </span>
+        <span className="dot"> </span>
+        {stop && (
+          <>
+            <span>{stop}</span>
+            <span className="dot trip-stop"> </span>
+          </>
+        )}
+        <span>{time}</span>
+        <span className="dot"> </span>
+        <span>{distance}</span>
+      </div>
     </div>
   )
 }

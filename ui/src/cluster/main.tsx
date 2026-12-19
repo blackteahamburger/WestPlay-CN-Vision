@@ -285,7 +285,7 @@ function Dial({
         })}
       </svg>
       <div className="value">
-        <strong className={alarm ? 'over' : undefined}>{shown}</strong>
+        <strong className={`${alarm ? 'over' : ''}${shown.length > 3 ? ' long' : ''}`}>{shown}</strong>
         <span>{unit}</span>
         <em>{label}</em>
         {note && <span className="course">{note}</span>}

@@ -101,7 +101,6 @@ body,
 .shell {
   --text: #fff;
   --text-dim: rgb(255 255 255 / 0.68);
-  --chip: rgb(0 0 0 / 0.22);
   /* Behind an open app (CarPlay's system background). */
   --app-background: #0b0b0d;
   position: relative;
@@ -113,7 +112,6 @@ body,
 .shell.appearance-light {
   --text: #14161a;
   --text-dim: rgb(20 22 26 / 0.62);
-  --chip: rgb(255 255 255 / 0.5);
   --app-background: #f2f2f6;
 }
 
@@ -380,10 +378,15 @@ body,
   text-align: center;
 }
 
+.shell :is(.dashboard, .home-pages, .sidebar) {
+  text-rendering: geometricPrecision;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The clock and the signal at the sidebar's own scale (--sidebar-scale), the sidebar as wide as they need. */
 .time {
   font-size: calc(34px * var(--sidebar-scale));
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
 }

@@ -20,6 +20,7 @@
 }
 
 .veh-main {
+  container-type: inline-size;
   min-height: 0;
 }
 
@@ -118,12 +119,12 @@
   color: var(--apple-orange);
 }
 
-/* The truck itself, from the game's own model (apps/vehicle/TruckDiagram.tsx): the picture the modeller shot,
-   nose up, turned so the truck lies across the card as a car's own diagram does.
+/* The image's intrinsic size must not enlarge the cell beyond the space above the caption. */
+.veh-truck,
+.veh-truck-box {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
 
-   The turn is a transform, so the box the picture takes is still the file's own (portrait). The wrapper is
-   given the turned picture's box (as wide as the file is tall, and the other way round) and the picture is
-   turned inside it, centred: that way the card lays out the shape that is actually seen. */
 .veh-truck {
   display: grid;
   place-items: center;
@@ -182,6 +183,12 @@
   color: var(--apple-label-secondary);
 }
 
+.veh-caption > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .veh-caption-brand {
   font-weight: 560;
 }
@@ -203,7 +210,15 @@
   list-style: none;
 }
 
+@container (max-width: 420px) {
+  .veh-readings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+}
+
 .veh-reading {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -223,7 +238,7 @@
 }
 
 .veh-reading-value {
-  font-size: calc(15px * var(--text-scale, 1));
+  font-size: min(20cqw, calc(15px * var(--text-scale, 1)));
   font-weight: 640;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
